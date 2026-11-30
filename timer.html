@@ -735,36 +735,39 @@ function updateCooldownBadgeUI() {
   }
 }
 
-// 輔助函式：將 station_wip 僅寫入目前開啟之場次專屬代號 (如 G20-T1 / G20-T2 / G20-OFFICIAL)，不重複寫入無後綴的基準組別
+// 輔助函式：將 station_wip 同時寫入目前開啟之場次專屬代號 (如 G24-T1) 與無後綴基準組別 (如 G24)，讓老師的 relay-api 以 group_id='G24' 查詢時也能即時拿到最新 WIP！
 async function upsertTimerCloudWipForCurrentRound(stId, inVal, outVal) {
   const fk = getCurrentFlowKey();
   if (!fk) return;
-  try {
-    const checkRes = await fetch(
-      `${SUPABASE_URL}/rest/v1/station_wip?group_id=eq.${encodeURIComponent(fk)}&station_id=eq.${encodeURIComponent(stId)}&select=id`,
-      { headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY } }
-    );
-    const existing = await checkRes.json();
-    if (Array.isArray(existing) && existing.length > 0) {
-      await fetch(`${SUPABASE_URL}/rest/v1/station_wip?id=eq.${existing[0].id}`, {
-        method: "PATCH",
-        headers: {
-          apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ input_wip: inVal, output_wip: outVal, updated_at: new Date().toISOString() })
-      });
-    } else {
-      await fetch(`${SUPABASE_URL}/rest/v1/station_wip`, {
-        method: "POST",
-        headers: {
-          apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ group_id: fk, station_id: stId, input_wip: inVal, output_wip: outVal })
-      });
-    }
-  } catch (e) {}
+  const targetKeys = (groupId && fk !== groupId) ? [fk, groupId] : [fk];
+  for (const tk of targetKeys) {
+    try {
+      const checkRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/station_wip?group_id=eq.${encodeURIComponent(tk)}&station_id=eq.${encodeURIComponent(stId)}&select=id`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY } }
+      );
+      const existing = await checkRes.json();
+      if (Array.isArray(existing) && existing.length > 0) {
+        await fetch(`${SUPABASE_URL}/rest/v1/station_wip?id=eq.${existing[0].id}`, {
+          method: "PATCH",
+          headers: {
+            apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ input_wip: inVal, output_wip: outVal, updated_at: new Date().toISOString() })
+        });
+      } else {
+        await fetch(`${SUPABASE_URL}/rest/v1/station_wip`, {
+          method: "POST",
+          headers: {
+            apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ group_id: tk, station_id: stId, input_wip: inVal, output_wip: outVal })
+        });
+      }
+    } catch (e) {}
+  }
 }
 
 // 🛑 各站自行決定並同步更新「本站半成品 WIP 上限」(僅適用於前一站是半成品進入之後續工站)
@@ -2398,7 +2401,56 @@ async function handleFinishWork(source = "SCAN") {
       await updateRawDb(nextRaw);
     }
 
-    // 3. 一次性寫入 COMPLETED（由前端直接計算台灣時區 UTC+8 的日期與時間填入 start_date / start_clock / finish_date / finish_clock，無須依賴資料庫 SQL Trigger；若資料庫未建該欄位則自動相容回退）
+    // 2.5 自動取得或建立目前場次 (flowKey) 的 production_run，直接拿到 run_id 並寫入 event
+    let currentRunId = null;
+    try {
+      const fk = getCurrentFlowKey();
+      const runCheckRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/production_run?group_id=eq.${encodeURIComponent(groupId)}&flow_key=eq.${encodeURIComponent(fk)}&select=id,started_at&order=created_at.desc&limit=1`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY } }
+      );
+      if (runCheckRes.ok) {
+        const existingRuns = await runCheckRes.json();
+        if (Array.isArray(existingRuns) && existingRuns.length > 0 && existingRuns[0].id) {
+          currentRunId = existingRuns[0].id;
+          fetch(`${SUPABASE_URL}/rest/v1/production_run?id=eq.${encodeURIComponent(currentRunId)}`, {
+            method: "PATCH",
+            headers: {
+              apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ ended_at: finishTime.toISOString() })
+          }).catch(() => {});
+        } else {
+          const flowSnap = Array.isArray(window.currentTimerFlowData) ? window.currentTimerFlowData : [];
+          const createRunRes = await fetch(`${SUPABASE_URL}/rest/v1/production_run`, {
+            method: "POST",
+            headers: {
+              apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY,
+              "Content-Type": "application/json",
+              Prefer: "return=representation"
+            },
+            body: JSON.stringify([{
+              group_id: groupId,
+              flow_key: fk,
+              status: "ACTIVE",
+              started_at: startTime.toISOString(),
+              ended_at: finishTime.toISOString(),
+              flow_snapshot: flowSnap,
+              created_at: startTime.toISOString()
+            }])
+          });
+          if (createRunRes.ok) {
+            const createdRuns = await createRunRes.json();
+            if (Array.isArray(createdRuns) && createdRuns.length > 0 && createdRuns[0].id) {
+              currentRunId = createdRuns[0].id;
+            }
+          }
+        }
+      }
+    } catch (e) {}
+
+    // 3. 一次性寫入 COMPLETED（由前端直接計算台灣時區 UTC+8 的日期與時間填入 start_date / start_clock / finish_date / finish_clock 與 run_id）
     const splitTw = (dObj) => {
       if (!dObj || isNaN(dObj.getTime())) return { date: "", clock: "" };
       const tw = new Date(dObj.getTime() + 8 * 60 * 60 * 1000);
@@ -2420,6 +2472,7 @@ async function handleFinishWork(source = "SCAN") {
     };
     const fullEventPayload = {
       ...baseEventPayload,
+      ...(currentRunId ? { run_id: currentRunId } : {}),
       start_date: stTw.date,
       start_clock: stTw.clock,
       finish_date: fnTw.date,
