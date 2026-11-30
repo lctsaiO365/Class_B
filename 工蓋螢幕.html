@@ -105,8 +105,8 @@
   <div class="control-bar">
     <label><strong>組別：</strong></label>
     <select id="groupSelect">
-      <option value="G01" selected>G01</option>
-      <option value="G02">G02</option>
+      <option value="G01">G01</option>
+      <option value="G02" selected>G02</option>
       <option value="G03">G03</option>
       <option value="G04">G04</option>
       <option value="G05">G05</option>
@@ -340,6 +340,54 @@
     </table>
   </div>
 
+  <!-- 2026: event-sourced WIP / Starvation independent of old station_wip counters -->
+  <div class="card" id="ieWipDashboard" style="border:1px solid #99f6e4;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <h2 style="margin:0;">WIP / Starved 時間軸分析（無限 Buffer）</h2>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <button type="button" onclick="ieManualBackfillCurrentRun()" id="ieBackfillRunBtn"
+         class="btn-secondary" style="background:#0f766e;color:#fff;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;font-size:13px;">📥 由歷史 Event 匯入/重建 WIP 表並畫圖</button>
+        <button type="button" onclick="ieCloseSelectedRun()" id="ieCloseRunBtn"
+         class="btn-secondary" style="display:none;">結束本次觀測</button>
+      </div>
+    </div>
+    <p id="ieWipStatus" style="font-size:13px;color:#64748b;margin:10px 0;">尚未建立本場次 WIP 事件紀錄</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+      <div style="padding:12px;background:#f0fdfa;border-radius:8px;"><small>平均站間 WIP（時間加權）</small><div id="ieAvgWip" style="font-size:26px;font-weight:800;">--</div></div>
+      <div style="padding:12px;background:#f0fdfa;border-radius:8px;"><small>全線最高同時 WIP</small><div id="ieMaxWip" style="font-size:26px;font-weight:800;">--</div></div>
+      <div style="padding:12px;background:#fffbeb;border-radius:8px;"><small>全線各站累計缺料時間</small><div id="ieStarvedTotal" style="font-size:26px;font-weight:800;">--</div></div>
+      <div style="padding:12px;background:#fffbeb;border-radius:8px;"><small>平均每次 Starved</small><div id="ieStarvedAvg" style="font-size:26px;font-weight:800;">--</div></div>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 8px;">
+      <label for="ieWipBufferSelect" style="font-weight:600;">WIP 階梯圖：</label>
+      <select id="ieWipBufferSelect" onchange="ieDrawSelectedWipChart()"><option value="TOTAL">全線合計</option></select>
+      <label for="ieWipXAxisMode" style="font-size:13px;color:#475569;margin-left:6px;font-weight:600;">橫軸顯示：</label>
+      <select id="ieWipXAxisMode" onchange="ieDrawSelectedWipChart()" style="font-size:13px;padding:5px 10px;">
+        <option value="BOTH" selected>⏱️ 開工經過秒數 ＋ 實際時間（推薦教學用）</option>
+        <option value="ELAPSED">⏱️ 僅顯示開工經過秒數 (0s ~ Ns)</option>
+        <option value="CLOCK">🕒 僅顯示實際時鐘時間 (HH:MM:SS)</option>
+      </select>
+      <button type="button" onclick="ieExportWipCsv()">匯出 WIP CSV</button>
+      <span style="font-size:12px;color:#0f766e;background:#f0fdfa;border:1px solid #99f6e4;padding:4px 10px;border-radius:999px;margin-left:auto;">💡 滑鼠游標移至圖上圓點可查看詳細座標與觸發工站</span>
+    </div>
+    <div id="ieWipChart" style="position:relative;overflow-x:auto;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px;min-height:260px;">
+      <span style="color:#64748b;font-size:13px;">等待實際加工事件</span>
+    </div>
+    <h3 style="font-size:16px;margin-bottom:5px;">各 Buffer 平均與最大 WIP</h3>
+    <div style="overflow-x:auto;"><table id="ieBufferStats"><thead><tr><th>Buffer</th><th>目前 WIP</th><th>平均 WIP</th><th>最大 WIP</th></tr></thead><tbody></tbody></table></div>
+    <h3 style="font-size:16px;margin-bottom:5px;">各站 Starved / 齊套待開工</h3>
+    <p style="font-size:12px;color:#64748b;">Starved 依「未加工且必要前置料不足」推算；統計僅計首件開始前及完成的兩次加工間隔，未結束的末段另作即時狀態，不混入平均值。Ready 至下一次 Start 的時間不一定全是實際搬料。</p>
+    <div style="overflow-x:auto;"><table id="ieStarvedStats"><thead><tr><th>工站</th><th>Starved 次數</th><th>累計 Starved 秒</th><th>平均每次秒數</th><th>累計 Ready 秒</th></tr></thead><tbody></tbody></table></div>
+    <h3 style="font-size:16px;margin-bottom:5px;">線外 Rework 時間／成本</h3>
+    <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:#f0fdfa;border-radius:8px;padding:12px;">
+      <span id="ieReworkSummary" style="font-size:13px;">尚無重工紀錄</span>
+      <label for="ieReworkHourlyCost" style="font-size:13px;">假設人工成本（元／小時）：</label>
+      <input id="ieReworkHourlyCost" type="number" min="0" step="1" value="0" style="max-width:105px;" onchange="ieUpdateReworkCost()">
+      <strong id="ieReworkCost">估計成本：0.00 元</strong>
+    </div>
+    <div style="font-size:12px;color:#64748b;margin-top:8px;">站間 WIP 不含工作站內正在加工件數、不含 INIT 初始齊套庫存與 RAW 原料庫存；Rework 只統計額外加工時間及估計人工成本，不直接增減主線 WIP。每次觀測由第一筆 Start 到結束時刻定義。</div>
+  </div>
+
   <!-- 區塊 3：詳細數據 -->
   <div class="card">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
@@ -379,6 +427,7 @@
           <th>Station</th>
           <th>工站料號</th>
           <th>開工齊套數</th>
+          <th>日期</th>
           <th>開始時間</th>
           <th>結束時間</th>
           <th>作業秒數</th>
@@ -1358,7 +1407,7 @@ function getSiteDirBaseUrl() {
       return loc.substring(0, loc.lastIndexOf("/") + 1);
     }
   } catch (e) {}
-  return "https://lctsaio365.github.io/Class_B/qrcode.html/";
+  return "https://mrjohnny461-png.github.io/qr/";
 }
 
 function openGroupLinksModal() {
@@ -1408,7 +1457,7 @@ function copyAllGroupLinks() {
   const text = lines.join("\n");
   if (navigator.clipboard) {
     navigator.clipboard.writeText(text).then(() => {
-      alert("✓ 已複製 G01 ~ G20 全部 20 組專屬網址清單！可直接貼上至 Line 群組或教學平台。");
+      alert("✓ 已複製 G01 ~ G25 全部 25 組專屬網址清單！可直接貼上至 Line 群組或教學平台。");
     });
   }
 }
@@ -1843,9 +1892,12 @@ async function loadAll(forceRender = false) {
         topGotoBtn.innerHTML = `🖨️ 前往【${group}】QR Code 頁面 ❯`;
         topGotoBtn.style.display = "inline-flex";
       }
+      document.getElementById("ieWipDashboard").style.display = "block";
       hasFlowChanged = await renderFlowDiagram(group, isForced);
+      await ieUpdateWipDashboard(group, viewRound);
     } else {
       document.getElementById("flowCard").style.display = "none";
+      document.getElementById("ieWipDashboard").style.display = "none";
       const gotoBtn = document.getElementById("gotoQrcodeBtn");
       if (gotoBtn) gotoBtn.style.display = "none";
       const topGotoBtn = document.getElementById("topGotoQrcodeBtn");
@@ -2606,6 +2658,9 @@ function showTable(data) {
       wipDisplay = `<span style="color:#94a3b8;">-</span>`;
     }
 
+    const stSplit = splitToTaiwanDateAndTime(row.start_time);
+    const fnSplit = splitToTaiwanDateAndTime(row.finish_time);
+
     const values = [
       shortId,
       row.group_id,
@@ -2619,8 +2674,9 @@ function showTable(data) {
       flowInfo.html,
       partNo ? `<span style="color:#1e40af; font-weight:bold;">${partNo}</span>` : "-",
       wipDisplay,
-      row.start_time ? new Date(row.start_time).toLocaleTimeString() : "",
-      row.finish_time ? new Date(row.finish_time).toLocaleTimeString() : "",
+      row.start_date || stSplit.date || fnSplit.date || "-",
+      row.start_clock || stSplit.clock || "",
+      row.finish_clock || fnSplit.clock || "",
       (row.duration_sec !== null && row.duration_sec !== undefined) ? Number(row.duration_sec).toFixed(1) : "-",
       row.wip_after_finish ?? "-",
       row.status
@@ -3032,15 +3088,34 @@ function showStats(data) {
   }
 }
 
-// 下載 CSV (含各測試場次專屬流程關係與本次生產活動 Cycle Time 摘要)
+// 將任意 ISO / UTC 時間拆解為台灣時區 (Asia/Taipei, UTC+8) 的「日期 (YYYY-MM-DD)」與「時間 (HH:MM:SS.mmm)」，去掉 T 與 +00:00，方便 Excel 直接讀取與計算
+function splitToTaiwanDateAndTime(isoStr) {
+  if (!isoStr) return { date: "", clock: "", clockSec: "" };
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return { date: "", clock: "", clockSec: "" };
+  const tw = new Date(d.getTime() + 8 * 60 * 60 * 1000);
+  const isoTw = tw.toISOString(); // YYYY-MM-DDTHH:MM:SS.mmmZ
+  const datePart = isoTw.slice(0, 10);
+  const clockMsPart = isoTw.slice(11, 23);
+  const clockSecPart = isoTw.slice(11, 19);
+  return { date: datePart, clock: clockMsPart, clockSec: clockSecPart };
+}
+
+// 下載 CSV (含各測試場次專屬流程關係、拆開的台灣日期/時間欄位與本次生產活動 Cycle Time 摘要)
 document.getElementById("downloadBtn").onclick = () => {
   if (currentEvents.length === 0) return;
-  const cols = ["id","group_id","round_flow_id","product_id","station_id","station_flow","part_no","wip_before_start","start_time","finish_time","duration_sec","wip_after_finish","status"];
+  const cols = [
+    "id","group_id","round_flow_id","product_id","station_id","station_flow","part_no","wip_before_start",
+    "start_date","start_clock","finish_date","finish_clock",
+    "start_time","finish_time","duration_sec","wip_after_finish","status"
+  ];
   const csvRows = [cols.join(",")];
 
   currentEvents.forEach(row => {
     const partNo = getStationPart(row.group_id, row.station_id);
     const flowInfo = getStationFlowInfoForEvent(row);
+    const stSplit = splitToTaiwanDateAndTime(row.start_time);
+    const fnSplit = splitToTaiwanDateAndTime(row.finish_time);
     const r = [
       row.id,
       row.group_id,
@@ -3050,6 +3125,10 @@ document.getElementById("downloadBtn").onclick = () => {
       `"${flowInfo.csvFlow || row.station_id || ''}"`,
       `"${partNo || ''}"`,
       row.wip_before_start ?? "",
+      row.start_date || stSplit.date,
+      row.start_clock || stSplit.clock,
+      row.finish_date || fnSplit.date,
+      row.finish_clock || fnSplit.clock,
       row.start_time ?? "",
       row.finish_time ?? "",
       row.duration_sec ?? "",
@@ -3073,6 +3152,967 @@ document.getElementById("downloadBtn").onclick = () => {
   link.download = `ie_chair_data_${document.getElementById("groupSelect").value}.csv`;
   link.click();
 };
+
+// ===== 2026 WIP event timeline / Starved analysis =====
+let ieDisplayedRun = null;
+let ieDisplayedEvents = [];
+let ieDisplayedWips = [];
+let ieWipAnalysis = null;
+window.ieSelectedRunBufferMap = null;
+window.ieSelectedRunFlowKey = null;
+
+async function ieReadRows(table, query) {
+  const all = [];
+  for (let offset = 0; offset < 100000; offset += 1000) {
+    const url = `${SUPABASE_URL}/rest/v1/${table}?${query}&limit=1000&offset=${offset}`;
+    const res = await fetch(url, {headers:{apikey:SUPABASE_KEY,Authorization:`Bearer ${SUPABASE_KEY}`}});
+    if (!res.ok) throw new Error(`${table} 查詢失敗：HTTP ${res.status}`);
+    const chunk = await res.json();
+    all.push(...chunk);
+    if (chunk.length < 1000) return all;
+  }
+  throw new Error('歷史紀錄超過十萬筆，請分段匯出');
+}
+const ieSeconds = ms => (ms / 1000).toFixed(1);
+function ieBufferIds(flow) {
+  return [...new Set(flow.filter(f=>f.next_station_id && f.line_type !== 'REWORK')
+    .map(f=>`${f.station_id}_${f.next_station_id}`))];
+}
+const IE_IDLE_PAUSE_LIMIT_MS = 600 * 1000; // 單段全線停頓超過 600 秒（10 分鐘）視為中場休息/跨堂空窗，不計入加權時間與 Starved
+
+function ieComputeAnalysis(run,changes,events) {
+  const flow = Array.isArray(run.flow_snapshot) ? run.flow_snapshot : [];
+  const edges = ieBufferIds(flow);
+  const start = Date.parse(run.started_at || run.created_at);
+  const end = run.ended_at ? Date.parse(run.ended_at) : Date.now();
+  const valid = Number.isFinite(start) && end >= start && !!run.started_at;
+  const byId = {}, balance = {}, areas = {}, maxima = {}, history = {};
+  const edgeSet = new Set(edges);
+  edges.forEach(id=>{balance[id]=0;areas[id]=0;maxima[id]=0;history[id]=[];});
+  const changesSorted = [...changes].sort((a,b)=>Date.parse(a.event_time)-Date.parse(b.event_time)||a.id-b.id);
+  // 僅將「嚴格早於 start (t < start)」的 INIT 初始備料事件作為起點基準，
+  // 這樣在 t === start (0s 起點) 發生的第 1 筆開工扣料 (-1) 就會在圖上完整畫出「從初始總 WIP (如 2×2=4 件) 扣減為 2 件」的起點轉折！
+  changesSorted.filter(x=>Date.parse(x.event_time)<start).forEach(x=>{byId[x.buffer_id]=x.wip_after;if(edgeSet.has(x.buffer_id))balance[x.buffer_id]=x.wip_after;});
+  let total = Object.values(balance).reduce((a,b)=>a+b,0), totalArea=0,maxTotal=total,last=start;
+  let activeDurationMs=0;
+  let totalHistory=[{t:start,y:total}];
+  edges.forEach(id=>{maxima[id]=balance[id]; history[id].push({t:start,y:balance[id]});});
+  let index=0;
+  while(index<changesSorted.length && Date.parse(changesSorted[index].event_time)<start)index++;
+  while(valid && index<changesSorted.length){
+    const t=Date.parse(changesSorted[index].event_time);
+    if(t>end)break;
+    const rawDt=Math.max(0,t-last);
+    const dt=rawDt>IE_IDLE_PAUSE_LIMIT_MS?0:rawDt;
+    activeDurationMs+=dt;
+    edges.forEach(id=>areas[id]+=balance[id]*dt);
+    totalArea+=total*dt;
+    while(index<changesSorted.length && Date.parse(changesSorted[index].event_time)===t){
+      const ev=changesSorted[index++];byId[ev.buffer_id]=ev.wip_after;
+      if(edgeSet.has(ev.buffer_id))balance[ev.buffer_id]=ev.wip_after;
+    }
+    total=Object.values(balance).reduce((a,b)=>a+b,0);
+    edges.forEach(id=>{maxima[id]=Math.max(maxima[id],balance[id]);history[id].push({t,y:balance[id]});});
+    maxTotal=Math.max(maxTotal,total);
+    totalHistory.push({t,y:total});last=t;
+  }
+  const rawRest=Math.max(0,end-last);
+  const rest=rawRest>IE_IDLE_PAUSE_LIMIT_MS?0:rawRest;
+  activeDurationMs+=rest;
+  edges.forEach(id=>{areas[id]+=balance[id]*rest;history[id].push({t:end,y:balance[id]});});
+  totalArea+=total*rest;totalHistory.push({t:end,y:total});
+  const T=Math.max(1,activeDurationMs);
+
+  const stations=[...new Set(
+    flow.filter(f=>f.line_type!=='REWORK')
+      .flatMap(f=>[f.station_id, f.next_station_id])
+      .filter(Boolean)
+  )];
+  const starved=[];
+  let starvedTotal=0,starvedN=0,readyTotal=0;
+  for(const st of stations){
+    const pres=[...new Set(flow.filter(f=>f.next_station_id===st && f.line_type!=='REWORK').map(f=>f.station_id))];
+    if(!pres.length)continue;
+    const stationEvents=events.filter(e=>e.station_id===st && e.start_time)
+      .sort((a,b)=>Date.parse(a.start_time)-Date.parse(b.start_time));
+    const hasRaw=changesSorted.some(c=>c.buffer_id==='RAW_'+st);
+    const tracked=['INIT_'+st,...pres.map(p=>p+'_'+st),...(hasRaw?['RAW_'+st]:[])];
+    const predEvents=events.filter(e=>pres.includes(e.station_id) && e.start_time);
+    const predEarliestStart=predEvents.length
+      ? Math.min(...predEvents.map(e=>Date.parse(e.start_time)).filter(Number.isFinite))
+      : start;
+    const gapList=[];
+    let gapStart=Math.max(start, predEarliestStart);
+    for(const ev of stationEvents){
+      const s=Date.parse(ev.start_time);
+      if(s>gapStart && s<=end)gapList.push([gapStart,s]);
+      if(ev.finish_time) gapStart=Math.max(s,Date.parse(ev.finish_time));
+      else gapStart=Infinity;
+    }
+    const starts=[], lengths=[];
+    let starveMs=0,readyMs=0, count=0;
+    for(const [a,b] of gapList){
+      const cur={};tracked.forEach(k=>cur[k]=0);
+      changesSorted.forEach(c=>{
+        const t=Date.parse(c.event_time);
+        if(t<=a && tracked.includes(c.buffer_id))cur[c.buffer_id]=c.wip_after;
+      });
+      const ready=()=> (cur['INIT_'+st]>0 || pres.every(p=>cur[p+'_'+st]>0))
+        && (!hasRaw || cur['RAW_'+st]>0);
+      let previous=a, isMissing=!ready(), episodeAccMs=0;
+      const scoped=changesSorted.filter(c=>tracked.includes(c.buffer_id)
+        && Date.parse(c.event_time)>a && Date.parse(c.event_time)<b);
+      for(let k=0;k<scoped.length;){
+        const t=Date.parse(scoped[k].event_time);
+        const segDt=(t-previous)>IE_IDLE_PAUSE_LIMIT_MS?0:Math.max(0,t-previous);
+        if(isMissing){starveMs+=segDt;episodeAccMs+=segDt;}else readyMs+=segDt;
+        while(k<scoped.length && Date.parse(scoped[k].event_time)===t){
+          const ch=scoped[k++];cur[ch.buffer_id]=ch.wip_after;
+        }
+        const nowMissing=!ready();
+        if(isMissing && !nowMissing){
+          if(episodeAccMs>0){count++;lengths.push(episodeAccMs);}
+          episodeAccMs=0;
+        } else if(!isMissing && nowMissing){episodeAccMs=0;}
+        isMissing=nowMissing;previous=t;
+      }
+      const tailDt=(b-previous)>IE_IDLE_PAUSE_LIMIT_MS?0:Math.max(0,b-previous);
+      if(isMissing){
+        starveMs+=tailDt;episodeAccMs+=tailDt;
+        if(episodeAccMs>0){count++;lengths.push(episodeAccMs);}
+      }
+      else readyMs+=tailDt;
+    }
+    starvedTotal+=starveMs;starvedN+=count;readyTotal+=readyMs;
+    starved.push({station:st,count,totalMs:starveMs,avgMs:count?starveMs/count:0,readyMs});
+  }
+  const perBuffer=edges.map(id=>({id,current:balance[id],avg:valid?areas[id]/T:0,max:maxima[id]}));
+  return {start,end,valid,perBuffer,avgTotal:valid?totalArea/T:0,maxTotal,
+   lastBuffers:byId,totalHistory,history,starved,starvedTotal,starvedN,readyTotal};
+}
+
+async function ieRpc(fn, args = {}) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(args)
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`${fn} 呼叫失敗 (HTTP ${res.status}): ${errText}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+function ieResolveFlowSnapshotForHistorical(group, flowKey, roundEvents) {
+  const cache = window.cachedGroupFlows || {};
+  let flow = cache[flowKey] || cache[group] || [];
+  if (!Array.isArray(flow) || !flow.length) {
+    try {
+      const localRaw = localStorage.getItem(`ie_chair_flow_backup_${flowKey}`) || localStorage.getItem(`ie_chair_flow_backup_${group}`);
+      if (localRaw) flow = JSON.parse(localRaw) || [];
+    } catch (e) {}
+  }
+  if (Array.isArray(flow) && flow.length) {
+    return flow.map(f => ({
+      station_id: (f.station_id || '').trim(),
+      station_name: f.station_name || f.station_id,
+      next_station_id: f.next_station_id ? f.next_station_id.trim() : null,
+      line_type: f.line_type || 'MAIN'
+    }));
+  }
+  const activeSt = [...new Set(roundEvents.map(e => (e.station_id || '').trim()).filter(Boolean))].sort();
+  if (activeSt.includes('ST01') && activeSt.includes('ST05') && activeSt.includes('ST07')) {
+    return [
+      { station_id: 'ST01', station_name: 'ST01', next_station_id: 'ST05', line_type: 'MAIN' },
+      { station_id: 'ST02', station_name: 'ST02', next_station_id: 'ST05', line_type: 'MAIN' },
+      { station_id: 'ST03', station_name: 'ST03', next_station_id: 'ST06', line_type: 'MAIN' },
+      { station_id: 'ST04', station_name: 'ST04', next_station_id: 'ST06', line_type: 'MAIN' },
+      { station_id: 'ST05', station_name: 'ST05', next_station_id: 'ST07', line_type: 'MAIN' },
+      { station_id: 'ST06', station_name: 'ST06', next_station_id: 'ST07', line_type: 'MAIN' },
+      { station_id: 'ST07', station_name: 'ST07', next_station_id: 'ST08', line_type: 'MAIN' },
+      { station_id: 'ST08', station_name: 'ST08', next_station_id: 'ST09', line_type: 'MAIN' },
+      { station_id: 'ST09', station_name: 'ST09', next_station_id: null, line_type: 'MAIN' }
+    ];
+  }
+  return activeSt.map((st, idx) => ({
+    station_id: st,
+    station_name: st,
+    next_station_id: idx < activeSt.length - 1 ? activeSt[idx + 1] : null,
+    line_type: 'MAIN'
+  }));
+}
+
+async function ieReconstructAndImportHistoricalWip(group, viewRound, flowKey, canWriteToDb = false, forceImport = false) {
+  const roundEvents = (currentEvents || [])
+    .filter(r => r.group_id === group && isEventInTargetRoundAllStatus(r, viewRound) && r.start_time)
+    .sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time));
+
+  if (!roundEvents.length) return null;
+
+  const flowSnapshot = ieResolveFlowSnapshotForHistorical(group, flowKey, roundEvents);
+  const startTimes = roundEvents.map(e => Date.parse(e.start_time)).filter(Number.isFinite);
+  const endTimes = roundEvents.map(e => Date.parse(e.finish_time || e.start_time)).filter(Number.isFinite);
+  const minStartMs = Math.min(...startTimes);
+  const maxEndMs = Math.max(...endTimes);
+  const startedAtIso = new Date(minStartMs).toISOString();
+  const endedAtIso = new Date(maxEndMs).toISOString();
+
+  const rawDeltas = [];
+  const nextMap = {};
+  const predsMap = {};
+  flowSnapshot.forEach(f => {
+    if (f.line_type === 'REWORK') return;
+    const u = f.station_id;
+    const v = f.next_station_id;
+    if (u && v) {
+      if (!nextMap[u]) nextMap[u] = [];
+      nextMap[u].push(v);
+      if (!predsMap[v]) predsMap[v] = [];
+      predsMap[v].push(u);
+    }
+  });
+
+  // 讀取初始半成品備料套數 (subInit)：
+  // 1. 優先讀取 localStorage (ie_chair_group_station_raw)
+  // 2. 若無則自動從該站第 1 筆開工紀錄的 wip_before_start 與開工前上游已完工數反推初始備料套數！
+  //    例如 ST03 在 09:43:56 開工第 1 件時 wip_before_start = 2（代表初始預設有 2 組半成品，前置工站有 ST01、ST02 共 2 站，
+  //    則每條前置 Buffer [ST01_ST03, ST02_ST03] 初始各放入 2 件，全線初始總 WIP = 前置工站數 2 × 可開工套數 2 = 4 件！）
+  const allRaw = JSON.parse(localStorage.getItem('ie_chair_group_station_raw') || '{}');
+  const groupRaw = allRaw[flowKey] || allRaw[group] || {};
+  Object.keys(predsMap).forEach(st => {
+    let subInit = Number(groupRaw[st]?.subInit || 0);
+    const stFirstEv = roundEvents.find(e => (e.station_id || '').trim() === st && e.start_time);
+    if (stFirstEv && stFirstEv.wip_before_start != null) {
+      const wb = Number(stFirstEv.wip_before_start);
+      if (Number.isFinite(wb) && wb > 0 && wb < 900) {
+        const firstStartMs = Date.parse(stFirstEv.start_time);
+        const minPredDoneBeforeFirst = Math.min(...predsMap[st].map(p =>
+          roundEvents.filter(e => (e.station_id || '').trim() === p && e.finish_time && Date.parse(e.finish_time) <= firstStartMs).length
+        ));
+        const inferredInitSets = Math.max(0, wb - (Number.isFinite(minPredDoneBeforeFirst) ? minPredDoneBeforeFirst : 0));
+        if (inferredInitSets > subInit) subInit = inferredInitSets;
+      }
+    }
+    if (subInit > 0) {
+      predsMap[st].forEach(p => {
+        rawDeltas.push({
+          t: minStartMs - 1000,
+          event_time: new Date(minStartMs - 1000).toISOString(),
+          buffer_id: `${p}_${st}`,
+          station_id: st,
+          action: 'INIT',
+          delta: subInit,
+          event_id: null
+        });
+      });
+    }
+  });
+
+  roundEvents.forEach(ev => {
+    const st = (ev.station_id || '').trim();
+    if (!st) return;
+    if (ev.start_time && predsMap[st] && predsMap[st].length) {
+      const tMs = Date.parse(ev.start_time);
+      if (Number.isFinite(tMs)) {
+        predsMap[st].forEach(p => {
+          rawDeltas.push({
+            t: tMs,
+            event_time: new Date(tMs).toISOString(),
+            buffer_id: `${p}_${st}`,
+            station_id: st,
+            action: 'START_CONSUME',
+            delta: -1,
+            event_id: ev.id || null
+          });
+        });
+      }
+    }
+    const statusUpper = String(ev.status || '').toUpperCase();
+    if (ev.finish_time && statusUpper !== 'SCRAP' && statusUpper !== 'NG' && nextMap[st] && nextMap[st].length) {
+      const tMs = Date.parse(ev.finish_time);
+      if (Number.isFinite(tMs)) {
+        nextMap[st].forEach(nxt => {
+          rawDeltas.push({
+            t: tMs,
+            event_time: new Date(tMs).toISOString(),
+            buffer_id: `${st}_${nxt}`,
+            station_id: st,
+            action: 'FINISH_PRODUCE',
+            delta: 1,
+            event_id: ev.id || null
+          });
+        });
+      }
+    }
+  });
+
+  rawDeltas.sort((a, b) => a.t - b.t || (b.delta - a.delta));
+
+  const runningBalance = {};
+  const changes = rawDeltas.map((d, idx) => {
+    const cur = runningBalance[d.buffer_id] || 0;
+    const after = Math.max(0, cur + d.delta);
+    const actualDelta = after - cur;
+    runningBalance[d.buffer_id] = after;
+    const evSplit = splitToTaiwanDateAndTime(d.event_time);
+    return {
+      id: idx + 1,
+      group_id: group,
+      flow_key: flowKey,
+      buffer_id: d.buffer_id,
+      station_id: d.station_id,
+      action: d.action,
+      delta: actualDelta,
+      wip_after: after,
+      event_id: d.event_id,
+      event_date: evSplit.date,
+      event_clock: evSplit.clock,
+      event_time: d.event_time
+    };
+  });
+
+  let run = {
+    id: `hist-${flowKey}`,
+    group_id: group,
+    flow_key: flowKey,
+    status: viewRound.isLive ? 'ACTIVE' : 'CLOSED',
+    flow_snapshot: flowSnapshot,
+    created_at: startedAtIso,
+    started_at: startedAtIso,
+    ended_at: endedAtIso,
+    is_historical_reconstructed: true
+  };
+
+  if (canWriteToDb) {
+    try {
+      if (forceImport) {
+        await fetch(`${SUPABASE_URL}/rest/v1/production_run?group_id=eq.${encodeURIComponent(group)}&flow_key=eq.${encodeURIComponent(flowKey)}`, {
+          method: 'DELETE',
+          headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
+        });
+      }
+      const runRes = await fetch(`${SUPABASE_URL}/rest/v1/production_run`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation'
+        },
+        body: JSON.stringify([{
+          group_id: group,
+          flow_key: flowKey,
+          status: 'CLOSED',
+          flow_snapshot: flowSnapshot,
+          created_at: startedAtIso,
+          started_at: startedAtIso,
+          ended_at: endedAtIso
+        }])
+      });
+      if (runRes.ok) {
+        const insertedRuns = await runRes.json();
+        if (insertedRuns && insertedRuns[0] && insertedRuns[0].id) {
+          run = insertedRuns[0];
+          run.is_auto_imported = true;
+          if (changes.length > 0) {
+            const timelinePayload = changes.map(c => {
+              const parts = String(c.buffer_id || '').split('_');
+              return {
+                run_id: run.id,
+                group_id: c.group_id,
+                flow_key: c.flow_key,
+                buffer_id: c.buffer_id,
+                from_station: parts[0] || c.station_id,
+                to_station: parts[1] || null,
+                station_id: c.station_id,
+                event_type: c.action,
+                action: c.action,
+                delta_wip: c.delta,
+                delta: c.delta,
+                wip_after: c.wip_after,
+                source_event_id: c.event_id,
+                event_id: c.event_id,
+                event_date: c.event_date,
+                event_clock: c.event_clock,
+                event_time: c.event_time
+              };
+            });
+            for (let i = 0; i < timelinePayload.length; i += 500) {
+              await fetch(`${SUPABASE_URL}/rest/v1/wip_timeline`, {
+                method: 'POST',
+                headers: {
+                  apikey: SUPABASE_KEY,
+                  Authorization: `Bearer ${SUPABASE_KEY}`,
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(timelinePayload.slice(i, i + 500))
+              });
+            }
+          }
+        }
+      }
+    } catch (dbErr) {
+      console.warn('自動匯入歷史 WIP 至資料庫略過，改用本地即時推算繪圖：', dbErr);
+    }
+  }
+
+  return { run, changes, events: roundEvents };
+}
+
+async function ieManualBackfillCurrentRun() {
+  const group = document.getElementById('groupSelect').value;
+  const viewRound = getEffectiveViewRound();
+  const flowKey = getFlowKeyForRound(group, viewRound);
+  const status = document.getElementById('ieWipStatus');
+  status.textContent = `正在由【${group} - ${viewRound.label}】的歷史 Event 紀錄重建並匯入 WIP 時間軸...`;
+  let tableExists = true;
+  try {
+    await ieReadRows('production_run', `group_id=eq.${encodeURIComponent(group)}&limit=1`);
+  } catch (e) {
+    tableExists = false;
+  }
+  const built = await ieReconstructAndImportHistoricalWip(group, viewRound, flowKey, tableExists, true);
+  if (!built) {
+    alert(`【${group} - ${viewRound.label}】目前沒有任何歷史 Event 打卡紀錄可供匯入！`);
+    await ieUpdateWipDashboard(group, viewRound);
+    return;
+  }
+  await ieUpdateWipDashboard(group, viewRound);
+  alert(`✓ 已成功從歷史 Event 紀錄（共 ${built.events.length} 筆加工事件）重建 ${built.changes.length} 筆 WIP 變動軌跡並完成繪圖！` +
+    (built.run.is_auto_imported ? `\n（並已同步寫入 Supabase 的 production_run 與 wip_timeline 資料表）` : `\n（目前為前端即時相容繪圖；若已在 Supabase 執行 SQL 建立新表，會自動寫入資料庫）`));
+}
+
+async function ieUpdateWipDashboard(group,viewRound){
+  const status=document.getElementById('ieWipStatus');
+  const flowKey=getFlowKeyForRound(group,viewRound);
+  try{
+    let runs=[];
+    let tablesReady=true;
+    try{
+      runs=await ieReadRows('production_run',
+        `group_id=eq.${encodeURIComponent(group)}&flow_key=eq.${encodeURIComponent(flowKey)}`+
+        `&select=*&order=created_at.desc`);
+    }catch(tableErr){
+      tablesReady=false;
+      console.warn('production_run 尚未建立或查詢失敗，啟動歷史 Event 自動推算模式：',tableErr.message);
+    }
+    let run=runs[0];
+    let changes=[],events=[];
+    const liveRoundEvents=(currentEvents||[])
+      .filter(r=>r.group_id===group && isEventInTargetRoundAllStatus(r,viewRound) && r.start_time)
+      .sort((a,b)=>Date.parse(a.start_time)-Date.parse(b.start_time));
+
+    if(run && tablesReady){
+      const [dbChanges,dbEvents]=await Promise.all([
+        ieReadRows('wip_timeline',`run_id=eq.${run.id}&select=*&order=id.asc`).catch(()=>[]),
+        ieReadRows('event',`run_id=eq.${run.id}&select=*&order=start_time.asc`).catch(()=>[])
+      ]);
+      changes=dbChanges;
+      events=dbEvents;
+      if(!events.length || liveRoundEvents.length > events.length){
+        events=liveRoundEvents;
+      }
+      // 當有新打卡數據產生（或舊表尚未同步最新一筆 event 的開工/完工時間）時，自動同步重建最新 WIP 時間軸並更新圖表！
+      const latestEvMs = liveRoundEvents.length
+        ? Math.max(...liveRoundEvents.map(e=>Date.parse(e.finish_time||e.start_time)).filter(Number.isFinite))
+        : 0;
+      const runEndMs = run.ended_at ? Date.parse(run.ended_at) : 0;
+      if((!changes.length && events.length) || (liveRoundEvents.length > 0 && latestEvMs > runEndMs + 500)){
+        const built=await ieReconstructAndImportHistoricalWip(group,viewRound,flowKey,tablesReady,true);
+        if(built){run=built.run;changes=built.changes;events=built.events;}
+      }
+    } else {
+      const built=await ieReconstructAndImportHistoricalWip(group,viewRound,flowKey,tablesReady,false);
+      if(built){
+        run=built.run;
+        changes=built.changes;
+        events=built.events;
+      }
+    }
+
+    if(!run){
+      ieDisplayedRun=null;ieWipAnalysis=null;
+      window.ieSelectedRunBufferMap=null;
+      status.textContent='此組、此場次尚無打卡紀錄或尚未建立 WIP 追蹤；第一支手機開啟後將建立場次，第一個 Start 開始觀察。';
+      ['ieAvgWip','ieMaxWip','ieStarvedTotal','ieStarvedAvg'].forEach(id=>document.getElementById(id).textContent='--');
+      document.querySelector('#ieBufferStats tbody').replaceChildren();
+      document.querySelector('#ieStarvedStats tbody').replaceChildren();
+      document.getElementById('ieWipChart').textContent='尚無 WIP 事件';
+      document.getElementById('ieCloseRunBtn').style.display='none';
+      return;
+    }
+    if(!ieDisplayedRun || ieDisplayedRun.id!==run.id){
+      document.getElementById('ieWipBufferSelect').value='TOTAL';
+    }
+    ieDisplayedRun=run;ieDisplayedWips=changes;ieDisplayedEvents=events;
+    const savedRate = localStorage.getItem(`ie_rework_rate_${group}`);
+    const rateEl = document.getElementById('ieReworkHourlyCost');
+    if (rateEl && savedRate !== null && rateEl.dataset.group !== group) rateEl.value = savedRate;
+    if (rateEl) rateEl.dataset.group = group;
+    ieUpdateReworkCost();
+    const analysis=ieComputeAnalysis(run,changes,events);
+    ieWipAnalysis=analysis;
+    window.ieSelectedRunBufferMap=analysis.lastBuffers;
+    window.ieSelectedRunFlowKey=flowKey;
+    const fmt=n=>Number(n||0).toFixed(2);
+    document.getElementById('ieAvgWip').textContent=analysis.valid?fmt(analysis.avgTotal)+' 件':'--';
+    document.getElementById('ieMaxWip').textContent=analysis.valid?analysis.maxTotal+' 件':'--';
+    document.getElementById('ieStarvedTotal').textContent=ieSeconds(analysis.starvedTotal)+' 秒';
+    document.getElementById('ieStarvedAvg').textContent=ieSeconds(analysis.starvedN?analysis.starvedTotal/analysis.starvedN:0)+' 秒';
+    const srcTag = run.is_auto_imported
+      ? '✅ 已由歷史 Event 自動匯入新表'
+      : (run.is_historical_reconstructed ? '📊 由歷史 Event 自動推算繪圖' : run.status);
+    status.textContent=`場次 ${run.flow_key}｜${srcTag}｜`+
+      (run.started_at?`起點 ${new Date(run.started_at).toLocaleString()}｜`:'尚未開始掃碼｜')+
+      (run.ended_at?`終點 ${new Date(run.ended_at).toLocaleString()}`:'分析至目前時刻')+
+      `｜WIP 事件 ${changes.length} 筆（加工紀錄 ${events.length} 筆）`;
+    document.getElementById('ieCloseRunBtn').style.display=isAdminLoggedIn && run.status==='ACTIVE' && !run.is_historical_reconstructed?'inline-block':'none';
+    const bufferTb=document.querySelector('#ieBufferStats tbody');bufferTb.replaceChildren();
+    analysis.perBuffer.forEach(r=>{
+      const tr=bufferTb.insertRow();[r.id,r.current,fmt(r.avg),r.max].forEach(x=>tr.insertCell().textContent=x);
+    });
+    const starveTb=document.querySelector('#ieStarvedStats tbody');starveTb.replaceChildren();
+    analysis.starved.forEach(r=>{
+      const tr=starveTb.insertRow();[r.station,r.count,ieSeconds(r.totalMs),ieSeconds(r.avgMs),ieSeconds(r.readyMs)].forEach(x=>tr.insertCell().textContent=x);
+    });
+    const sel=document.getElementById('ieWipBufferSelect'),prior=sel.value;
+    sel.replaceChildren();
+    [['TOTAL','全線合計'],...analysis.perBuffer.map(x=>[x.id,x.id])].forEach(([v,label])=>{
+      const opt=document.createElement('option');opt.value=v;opt.textContent=label;sel.appendChild(opt);
+    });
+    sel.value=[...sel.options].some(o=>o.value===prior)?prior:'TOTAL';
+    ieDrawSelectedWipChart();
+  }catch(e){status.textContent='WIP 分析失敗：'+e.message;console.error(e);}
+}
+
+function ieFormatClockShort(ms){
+  const d=new Date(ms);
+  const hh=String(d.getHours()).padStart(2,'0');
+  const mm=String(d.getMinutes()).padStart(2,'0');
+  const ss=String(d.getSeconds()).padStart(2,'0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function ieFormatElapsedLabel(sec){
+  const s=Math.max(0,Math.round(sec));
+  if(s<60) return `+${s}s`;
+  const m=Math.floor(s/60), r=s%60;
+  return r>0 ? `+${s}s (${m}m${r}s)` : `+${s}s (${m}m)`;
+}
+
+// 建立「自動折疊 >600 秒中場休息/跨天停機空窗」的壓縮有效時間軸映射器
+function ieBuildCompressedTimeMapper(startMs, endMs, allTimesMs) {
+  const PAUSE_LIMIT = typeof IE_IDLE_PAUSE_LIMIT_MS === 'number' ? IE_IDLE_PAUSE_LIMIT_MS : 600000;
+  const VISUAL_PAUSE_MS = 15000; // 被折疊的跨天/下課空窗在圖上只留 15 秒的視覺分隔寬度
+  const sorted = [...new Set([startMs, endMs, ...allTimesMs.filter(t => Number.isFinite(t) && t >= startMs && t <= endMs)])].sort((a, b) => a - b);
+
+  const anchors = [{ real: sorted[0], virt: 0, active: 0, isBreakAfter: false, breakSec: 0 }];
+  let virtAcc = 0, activeAcc = 0;
+  const breaks = [];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const dt = Math.max(0, sorted[i] - sorted[i - 1]);
+    if (dt > PAUSE_LIMIT) {
+      anchors[anchors.length - 1].isBreakAfter = true;
+      anchors[anchors.length - 1].breakSec = Math.round(dt / 1000);
+      breaks.push({
+        fromReal: sorted[i - 1],
+        toReal: sorted[i],
+        virtMid: virtAcc + VISUAL_PAUSE_MS / 2,
+        breakSec: Math.round(dt / 1000)
+      });
+      virtAcc += VISUAL_PAUSE_MS;
+    } else {
+      virtAcc += dt;
+      activeAcc += dt;
+    }
+    anchors.push({ real: sorted[i], virt: virtAcc, active: activeAcc, isBreakAfter: false, breakSec: 0 });
+  }
+
+  const totalVirtMs = Math.max(1, virtAcc);
+  const totalActiveMs = Math.max(1, activeAcc);
+
+  function toVirt(tMs) {
+    if (tMs <= anchors[0].real) return 0;
+    if (tMs >= anchors[anchors.length - 1].real) return totalVirtMs;
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a0 = anchors[i], a1 = anchors[i + 1];
+      if (tMs >= a0.real && tMs <= a1.real) {
+        const span = Math.max(1, a1.real - a0.real);
+        return a0.virt + ((tMs - a0.real) / span) * (a1.virt - a0.virt);
+      }
+    }
+    return totalVirtMs;
+  }
+
+  function toActiveSec(tMs) {
+    if (tMs <= anchors[0].real) return 0;
+    if (tMs >= anchors[anchors.length - 1].real) return totalActiveMs / 1000;
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a0 = anchors[i], a1 = anchors[i + 1];
+      if (tMs >= a0.real && tMs <= a1.real) {
+        if (a0.isBreakAfter) return a0.active / 1000;
+        const span = Math.max(1, a1.real - a0.real);
+        return (a0.active + ((tMs - a0.real) / span) * (a1.active - a0.active)) / 1000;
+      }
+    }
+    return totalActiveMs / 1000;
+  }
+
+  function fromVirtRatio(ratio) {
+    const targetV = Math.max(0, Math.min(1, ratio)) * totalVirtMs;
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a0 = anchors[i], a1 = anchors[i + 1];
+      if (targetV >= a0.virt && targetV <= a1.virt) {
+        const vSpan = Math.max(1, a1.virt - a0.virt);
+        const r = (targetV - a0.virt) / vSpan;
+        const realMs = a0.real + r * (a1.real - a0.real);
+        const activeSec = a0.isBreakAfter ? (a0.active / 1000) : ((a0.active + r * (a1.active - a0.active)) / 1000);
+        return { realMs, activeSec };
+      }
+    }
+    const last = anchors[anchors.length - 1];
+    return { realMs: last.real, activeSec: last.active / 1000 };
+  }
+
+  return { totalVirtMs, totalActiveMs, breaks, toVirt, toActiveSec, fromVirtRatio };
+}
+
+function ieDrawSelectedWipChart(){
+  const target=document.getElementById('ieWipChart');
+  const a=ieWipAnalysis;
+  if(!a||!a.valid){target.textContent='等待首筆開工事件';return;}
+  const buffer=document.getElementById('ieWipBufferSelect').value;
+  const xAxisMode=(document.getElementById('ieWipXAxisMode')?.value)||'BOTH';
+  const records=buffer==='TOTAL'?a.totalHistory:(a.history[buffer]||[]);
+  if(!records.length){target.textContent='此 Buffer 尚無 WIP 變化紀錄';return;}
+
+  const max=Math.max(1,...records.map(r=>r.y));
+  const avgVal=buffer==='TOTAL'
+    ? Number(a.avgTotal||0)
+    : Number((a.perBuffer.find(b=>b.id===buffer)?.avg)||0);
+
+  const W=860, H=320;
+  const padL=64, padR=36, padT=28, padB=64;
+  const plotW=W-padL-padR;
+  const plotH=H-padT-padB;
+  const baseY=padT+plotH;
+
+  // 收集所有事件時間點並建立「自動折疊 >600 秒中場休息/跨天停機空窗」的時間映射器
+  const allEventMs=[
+    ...records.map(r=>r.t),
+    ...(ieDisplayedWips||[]).map(c=>Date.parse(c.event_time)).filter(Number.isFinite),
+    ...(ieDisplayedEvents||[]).flatMap(e=>[Date.parse(e.start_time),Date.parse(e.finish_time)]).filter(Number.isFinite)
+  ];
+  const mapper=ieBuildCompressedTimeMapper(a.start, a.end, allEventMs);
+
+  const x=t=>padL+Math.max(0,Math.min(1,mapper.toVirt(t)/mapper.totalVirtMs))*plotW;
+  const y=v=>baseY-plotH*(Math.max(0,v)/max);
+
+  // 1. 縱軸 (Y 軸) 完整整數刻度與水平虛線
+  const yStep = max<=10 ? 1 : (max<=25 ? 2 : (max<=50 ? 5 : Math.ceil(max/10)));
+  const yTicks=[];
+  for(let v=0;v<=max;v+=yStep) yTicks.push(v);
+  if(yTicks[yTicks.length-1]!==max) yTicks.push(max);
+
+  const yGridHtml=yTicks.map(v=>{
+    const py=y(v).toFixed(1);
+    const isZero=(v===0);
+    return `
+      <line x1="${padL}" y1="${py}" x2="${padL+plotW}" y2="${py}" stroke="${isZero?'#64748b':'#e2e8f0'}" stroke-width="${isZero?'1.5':'1'}" ${isZero?'':'stroke-dasharray="4 3"'}/>
+      <text x="${padL-10}" y="${(Number(py)+4).toFixed(1)}" text-anchor="end" font-size="12" font-weight="600" fill="#334155">${v} 件</text>`;
+  }).join('');
+
+  // 2. 橫軸 (X 軸) 多等分刻度 (依折疊後之有效作業秒數 + 對應實際時鐘時間) 與垂直格線
+  const xTickCount=6;
+  const xTicks=[];
+  for(let i=0;i<=xTickCount;i++){
+    const ratio=i/xTickCount;
+    const mapped=mapper.fromVirtRatio(ratio);
+    xTicks.push({tMs:mapped.realMs,elapsedSec:mapped.activeSec,px:padL+plotW*ratio});
+  }
+
+  const xGridHtml=xTicks.map((tk,idx)=>{
+    const px=tk.px.toFixed(1);
+    const isEdge=(idx===0||idx===xTicks.length-1);
+    const anchor=idx===0?'start':(idx===xTicks.length-1?'end':'middle');
+    const elStr=idx===0?'0s (起點)':ieFormatElapsedLabel(tk.elapsedSec);
+    const clkStr=ieFormatClockShort(tk.tMs);
+    let labelSvg='';
+    if(xAxisMode==='ELAPSED'){
+      labelSvg=`<text x="${px}" y="${baseY+22}" text-anchor="${anchor}" font-size="12" font-weight="700" fill="#0f766e">${elStr}</text>`;
+    }else if(xAxisMode==='CLOCK'){
+      labelSvg=`<text x="${px}" y="${baseY+22}" text-anchor="${anchor}" font-size="12" font-weight="600" fill="#334155">${clkStr}</text>`;
+    }else{
+      labelSvg=`
+        <text x="${px}" y="${baseY+20}" text-anchor="${anchor}" font-size="12" font-weight="700" fill="#0f766e">${elStr}</text>
+        <text x="${px}" y="${baseY+37}" text-anchor="${anchor}" font-size="11" fill="#64748b">${clkStr}</text>`;
+    }
+    return `
+      <line x1="${px}" y1="${padT}" x2="${px}" y2="${baseY}" stroke="${isEdge?'#94a3b8':'#f1f5f9'}" stroke-width="1"/>
+      <line x1="${px}" y1="${baseY}" x2="${px}" y2="${baseY+5}" stroke="#64748b" stroke-width="1.5"/>
+      ${labelSvg}`;
+  }).join('');
+
+  // 若有被自動折疊的跨天/下課空窗 (>600s)，在圖上畫出淡紫色「⏸️ 已折疊跨堂空窗」分隔虛線標記
+  const breakLinesHtml=mapper.breaks.map(b=>{
+    const bPx=(padL+(b.virtMid/mapper.totalVirtMs)*plotW).toFixed(1);
+    const bMin=Math.round(b.breakSec/60);
+    const bLabel=bMin>=60?`⏸️已折疊跨天休假(${(bMin/60).toFixed(1)}h)`:`⏸️已折疊空窗(${bMin}m)`;
+    return `
+      <line x1="${bPx}" y1="${padT}" x2="${bPx}" y2="${baseY}" stroke="#a855f7" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <rect x="${(Number(bPx)-58).toFixed(1)}" y="${padT+2}" width="116" height="16" rx="4" fill="#faf5ff" stroke="#d8b4fe" stroke-width="1"/>
+      <text x="${bPx}" y="${padT+13}" text-anchor="middle" font-size="10" font-weight="700" fill="#7e22ce">${bLabel}</text>`;
+  }).join('');
+
+  // 3. 階梯折線與下方淡色面積填滿
+  const points=[];
+  const areaPoints=[`M ${x(records[0].t).toFixed(1)} ${baseY.toFixed(1)}`];
+  records.forEach((p,i)=>{
+    const px=x(p.t).toFixed(1), py=y(p.y).toFixed(1);
+    if(i===0){
+      points.push(`M ${px} ${py}`);
+      areaPoints.push(`L ${px} ${py}`);
+      return;
+    }
+    points.push(`H ${px} V ${py}`);
+    areaPoints.push(`H ${px} V ${py}`);
+  });
+  const lastPx=x(records[records.length-1].t).toFixed(1);
+  areaPoints.push(`L ${lastPx} ${baseY.toFixed(1)} Z`);
+
+  // 4. 平均 WIP 水平基準虛線
+  let avgLineHtml='';
+  if(avgVal>0 && avgVal<=max){
+    const avgPy=y(avgVal).toFixed(1);
+    avgLineHtml=`
+      <line x1="${padL}" y1="${avgPy}" x2="${padL+plotW}" y2="${avgPy}" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="6 4"/>
+      <rect x="${padL+plotW-128}" y="${(Number(avgPy)-18).toFixed(1)}" width="124" height="17" rx="4" fill="#fffbeb" stroke="#fcd34d" stroke-width="1"/>
+      <text x="${padL+plotW-66}" y="${(Number(avgPy)-6).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#b45309">平均 WIP: ${avgVal.toFixed(2)} 件</text>`;
+  }
+
+  // 5. 整理每個時間點的觸發事件說明，並把所有加工紀錄 (events) 的開工與完工時刻也合併進圖表圓點中，確保每筆新數據都在圖上顯示！
+  const changesByTime={};
+  (ieDisplayedWips||[]).forEach(ch=>{
+    if(buffer!=='TOTAL' && ch.buffer_id!==buffer) return;
+    const tMs=Date.parse(ch.event_time);
+    if(!Number.isFinite(tMs)) return;
+    if(!changesByTime[tMs]) changesByTime[tMs]=[];
+    const actLabel = ch.action==='FINISH_PRODUCE'
+      ? `${ch.station_id} 完工送出 (+${ch.delta} ➔ ${ch.buffer_id})`
+      : (ch.action==='START_CONSUME'
+          ? `${ch.station_id} 開工領用 (${ch.delta} 自 ${ch.buffer_id})`
+          : `${ch.buffer_id} 初始備料 (+${ch.delta})`);
+    if(!changesByTime[tMs].includes(actLabel)) changesByTime[tMs].push(actLabel);
+  });
+
+  // 將每一筆加工 event 的開工與完工時間也標記到對應時刻，即使該事件未改變特定 Buffer 餘額（如終點站完工或起始站開工），也會在階梯線上顯示圓點！
+  const extraEventTimes=new Set();
+  (ieDisplayedEvents||[]).forEach(ev=>{
+    const st=(ev.station_id||'').trim();
+    const pid=ev.product_id||'';
+    if(buffer!=='TOTAL'){
+      const [u,v]=buffer.split('_');
+      if(st!==u && st!==v) return;
+    }
+    if(ev.start_time){
+      const sMs=Date.parse(ev.start_time);
+      if(Number.isFinite(sMs) && sMs>=a.start && sMs<=a.end){
+        extraEventTimes.add(sMs);
+        if(!changesByTime[sMs]) changesByTime[sMs]=[];
+        const lbl=`${st} 開工 (${pid})`;
+        if(!changesByTime[sMs].some(x=>x.includes(`${st} 開工`))) changesByTime[sMs].push(lbl);
+      }
+    }
+    if(ev.finish_time){
+      const fMs=Date.parse(ev.finish_time);
+      if(Number.isFinite(fMs) && fMs>=a.start && fMs<=a.end){
+        extraEventTimes.add(fMs);
+        if(!changesByTime[fMs]) changesByTime[fMs]=[];
+        const lbl=`${st} 完工 (${pid})`;
+        if(!changesByTime[fMs].some(x=>x.includes(`${st} 完工`))) changesByTime[fMs].push(lbl);
+      }
+    }
+  });
+
+  // 合併階梯變化點與所有單筆數據時間點（保留同一時刻的「初始備料值」與「首筆開工扣減後數值」兩個點，讓每筆新數據與起點轉折都在圖上產生可互動圓點）
+  const baseKeys=new Set(records.map(r=>r.t));
+  const extraOnly=[...extraEventTimes].filter(t=>!baseKeys.has(t)).sort((a,b)=>a-b);
+  const plotRecords=[];
+  let eIdx=0, curY=records[0]?.y||0;
+  for(let i=0;i<records.length;i++){
+    const r=records[i];
+    while(eIdx<extraOnly.length && extraOnly[eIdx]<r.t){
+      plotRecords.push({t:extraOnly[eIdx++], y:curY});
+    }
+    curY=r.y;
+    const isInitPoint=(i===0 && i+1<records.length && records[i+1].t===r.t);
+    plotRecords.push({t:r.t, y:r.y, isInitPoint});
+  }
+  while(eIdx<extraOnly.length){
+    plotRecords.push({t:extraOnly[eIdx++], y:curY});
+  }
+
+  // 6. 每個轉折座標點與每筆新數據圓點 (含隱形放大感應區 + 最高峰高亮紅點)
+  const dotsHtml=plotRecords.map((p,i)=>{
+    const px=x(p.t).toFixed(1), py=y(p.y).toFixed(1);
+    const elapsedSec=mapper.toActiveSec(p.t).toFixed(1);
+    const clockFull=new Date(p.t).toLocaleString();
+    const nextT=(i<plotRecords.length-1)?plotRecords[i+1].t:p.t;
+    const rawHoldMs=Math.max(0,nextT-p.t);
+    const holdSec=(rawHoldMs>IE_IDLE_PAUSE_LIMIT_MS?0:rawHoldMs/1000).toFixed(1);
+    const isPeak=(p.y===max && max>0);
+    const reasons=p.isInitPoint
+      ? `場次初始預設 WIP（前置工站數 × 可開工套數 = ${p.y} 件）`
+      : ((changesByTime[p.t]||[]).slice(0,5).join('；') || (i===0?'場次觀測起點':(i===plotRecords.length-1?'場次觀測終點':'狀態延續')));
+    const dotColor=isPeak?'#dc2626':'#0d9488';
+    const dotRadius=isPeak?'5.5':'4';
+    return `
+      <g class="ie-wip-dot-group" style="cursor:pointer;"
+         data-px="${px}" data-py="${py}"
+         data-elapsed="${elapsedSec}"
+         data-clock="${clockFull}"
+         data-wip="${p.y}"
+         data-hold="${holdSec}"
+         data-peak="${isPeak?'1':'0'}"
+         data-reason="${reasons.replace(/"/g,'&quot;')}">
+        <circle cx="${px}" cy="${py}" r="12" fill="transparent"/>
+        <circle class="ie-wip-dot" cx="${px}" cy="${py}" r="${dotRadius}" fill="${dotColor}" stroke="#ffffff" stroke-width="1.8"/>
+      </g>`;
+  }).join('');
+
+  const pauseHint=mapper.breaks.length>0?`｜已自動折疊 ${mapper.breaks.length} 段跨天/中場空窗`:'';
+  const axisTitleHtml=`
+    <text x="${padL-46}" y="${padT-10}" text-anchor="start" font-size="12" font-weight="700" fill="#334155">▲ 在製品數量 (WIP 件數)</text>
+    <text x="${padL+plotW/2}" y="${H-6}" text-anchor="middle" font-size="12" font-weight="700" fill="#475569">生產活動有效時間軸（有效作業歷時 ${(mapper.totalActiveMs/1000).toFixed(1)} 秒${pauseHint}） ➔</text>`;
+
+  const svg=`
+    <svg id="ieWipSvg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;min-width:560px;display:block;user-select:none;" role="img" aria-label="${buffer} WIP 階梯時間圖">
+      <defs>
+        <linearGradient id="ieWipAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.26"/>
+          <stop offset="100%" stop-color="#14b8a6" stop-opacity="0.03"/>
+        </linearGradient>
+      </defs>
+      ${yGridHtml}
+      ${xGridHtml}
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="#64748b" stroke-width="1.5"/>
+      <path d="${areaPoints.join(' ')}" fill="url(#ieWipAreaGrad)"/>
+      ${avgLineHtml}
+      ${breakLinesHtml}
+      <path d="${points.join(' ')}" fill="none" stroke="#0d9488" stroke-width="2.6" stroke-linejoin="round"/>
+      <line id="ieWipHoverVLine" x1="0" y1="${padT}" x2="0" y2="${baseY}" stroke="#0f172a" stroke-width="1" stroke-dasharray="3 3" style="display:none;pointer-events:none;"/>
+      ${dotsHtml}
+      ${axisTitleHtml}
+    </svg>
+    <div id="ieWipTooltip" style="display:none;position:absolute;pointer-events:none;z-index:20;background:rgba(15,23,42,0.94);color:#f8fafc;padding:10px 12px;border-radius:8px;font-size:12px;line-height:1.55;box-shadow:0 10px 15px -3px rgba(0,0,0,0.25);border:1px solid #334155;min-width:210px;max-width:320px;"></div>`;
+
+  target.innerHTML=svg;
+
+  // 綁定游標滑過圓點時的互動座標 Tooltip
+  const tooltip=document.getElementById('ieWipTooltip');
+  const vLine=document.getElementById('ieWipHoverVLine');
+  const svgEl=document.getElementById('ieWipSvg');
+  target.querySelectorAll('.ie-wip-dot-group').forEach(g=>{
+    g.addEventListener('mouseenter',()=>{
+      const elapsed=g.dataset.elapsed;
+      const clock=g.dataset.clock;
+      const wip=g.dataset.wip;
+      const hold=g.dataset.hold;
+      const isPeak=g.dataset.peak==='1';
+      const reason=g.dataset.reason;
+      const px=Number(g.dataset.px);
+      const py=Number(g.dataset.py);
+      const dot=g.querySelector('.ie-wip-dot');
+      if(dot) dot.setAttribute('r','7');
+      if(vLine){
+        vLine.setAttribute('x1',String(px));
+        vLine.setAttribute('x2',String(px));
+        vLine.style.display='block';
+      }
+      const peakBadge=isPeak?`<span style="background:#dc2626;color:#fff;padding:1px 6px;border-radius:4px;font-size:11px;margin-left:6px;font-weight:700;">🔥 最高峰</span>`:'';
+      tooltip.innerHTML=`
+        <div style="font-weight:800;font-size:13px;color:#5eead4;margin-bottom:4px;border-bottom:1px solid #334155;padding-bottom:3px;">
+          📍 座標點 (X: +${elapsed}s, Y: ${wip} 件)${peakBadge}
+        </div>
+        <div>⏱️ <b>開工經過時間：</b>+${elapsed} 秒</div>
+        <div>🕒 <b>實際打卡時刻：</b>${clock}</div>
+        <div>📦 <b>當下在製品數：</b><b style="color:#fde047;font-size:13px;">${wip} 件</b>（維持 ${hold} 秒）</div>
+        <div style="margin-top:4px;color:#cbd5e1;font-size:11px;border-top:1px dashed #334155;padding-top:3px;">🔧 <b>事件：</b>${reason}</div>`;
+      tooltip.style.display='block';
+
+      const svgRect=svgEl.getBoundingClientRect();
+      const wrapRect=target.getBoundingClientRect();
+      const scaleX=svgRect.width/W;
+      const scaleY=svgRect.height/H;
+      const clientX=(svgRect.left-wrapRect.left)+px*scaleX+target.scrollLeft;
+      const clientY=(svgRect.top-wrapRect.top)+py*scaleY;
+      const tipW=tooltip.offsetWidth||240;
+      const tipH=tooltip.offsetHeight||120;
+      let leftPos=clientX+14;
+      if(leftPos+tipW > target.scrollLeft+target.clientWidth-10){
+        leftPos=clientX-tipW-14;
+      }
+      let topPos=Math.max(8, clientY-tipH-10);
+      tooltip.style.left=`${Math.max(8,leftPos)}px`;
+      tooltip.style.top=`${topPos}px`;
+    });
+    g.addEventListener('mouseleave',()=>{
+      const isPeak=g.dataset.peak==='1';
+      const dot=g.querySelector('.ie-wip-dot');
+      if(dot) dot.setAttribute('r',isPeak?'5.5':'4');
+      if(vLine) vLine.style.display='none';
+      tooltip.style.display='none';
+    });
+  });
+}
+
+function ieUpdateReworkCost(){
+  const group = ieDisplayedRun?.group_id;
+  const rateEl = document.getElementById('ieReworkHourlyCost');
+  if (!group || !rateEl) return;
+  const rate = Math.max(0, Number(rateEl.value) || 0);
+  localStorage.setItem(`ie_rework_rate_${group}`,String(rate));
+  const rw = new Set((ieDisplayedRun.flow_snapshot || [])
+     .filter(f=>f.line_type==='REWORK').map(f=>f.station_id));
+  const done = ieDisplayedEvents.filter(ev=>ev.status==='COMPLETED' && rw.has(ev.station_id));
+  const total = done.reduce((acc,ev)=>acc+(Number(ev.duration_sec)||0),0);
+  document.getElementById('ieReworkSummary').textContent =
+    `重工完成 ${done.length} 件｜累計 ${total.toFixed(1)} 秒｜平均 ${done.length?(total/done.length).toFixed(1):'0.0'} 秒／件`;
+  document.getElementById('ieReworkCost').textContent =
+    `估計成本：${(total/3600*rate).toFixed(2)} 元`;
+}
+
+function ieExportWipCsv(){
+  if(!ieDisplayedRun||!ieDisplayedWips.length){alert('沒有可匯出的 WIP 事件');return;}
+  const cols=['run_id','group_id','flow_key','buffer_id','station_id','action','delta','wip_after','event_id','event_date','event_clock','event_time'];
+  const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"';
+  const lines=[cols.join(','),...ieDisplayedWips.map(r=>{
+    const sp=splitToTaiwanDateAndTime(r.event_time);
+    const rowWithDate={
+      ...r,
+      event_date: r.event_date || sp.date,
+      event_clock: r.event_clock || sp.clock
+    };
+    return cols.map(c=>quote(rowWithDate[c])).join(',');
+  })];
+  const blob=new Blob(['\uFEFF',lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=`WIP_${ieDisplayedRun.flow_key}_${String(ieDisplayedRun.id).slice(0,8)}.csv`;
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+async function ieCloseSelectedRun(){
+  if(!isAdminLoggedIn||!ieDisplayedRun||ieDisplayedRun.status!=='ACTIVE')return;
+  if(!confirm('確定結束本次生產觀察？結束後須重置本場次才可以重新開工。'))return;
+  try{await ieRpc('ie_close_run',{p_run_id:ieDisplayedRun.id});await loadAll(true);}
+  catch(e){alert('結束場次失敗：'+e.message);}
+}
 </script>
 </body>
 </html>
