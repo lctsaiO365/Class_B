@@ -3583,16 +3583,72 @@ async function ieReconstructAndImportHistoricalWip(group, viewRound, flowKey, ca
               };
             });
             for (let i = 0; i < timelinePayload.length; i += 500) {
-              await fetch(`${SUPABASE_URL}/rest/v1/wip_timeline`, {
+              const tlSlice = timelinePayload.slice(i, i + 500);
+              const tlRes = await fetch(`${SUPABASE_URL}/rest/v1/wip_timeline`, {
                 method: 'POST',
                 headers: {
                   apikey: SUPABASE_KEY,
                   Authorization: `Bearer ${SUPABASE_KEY}`,
                   'Content-Type': 'application/json'
                 },
-                body: JSON.stringify(timelinePayload.slice(i, i + 500))
+                body: JSON.stringify(tlSlice)
               });
+              if (!tlRes.ok) {
+                // 相容未包含 station_id / action / delta / event_id 擴充欄位的精簡版 wip_timeline 資料表
+                const minimalSlice = tlSlice.map(item => ({
+                  run_id: item.run_id,
+                  group_id: item.group_id,
+                  flow_key: item.flow_key,
+                  buffer_id: item.buffer_id,
+                  from_station: item.from_station,
+                  to_station: item.to_station,
+                  event_type: item.event_type,
+                  delta_wip: item.delta_wip,
+                  wip_after: item.wip_after,
+                  event_time: item.event_time,
+                  event_date: item.event_date,
+                  event_clock: item.event_clock,
+                  source_event_id: item.source_event_id
+                }));
+                await fetch(`${SUPABASE_URL}/rest/v1/wip_timeline`, {
+                  method: 'POST',
+                  headers: {
+                    apikey: SUPABASE_KEY,
+                    Authorization: `Bearer ${SUPABASE_KEY}`,
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify(minimalSlice)
+                });
+              }
             }
+          }
+          // 同步將此場次的 run.id 與拆開的台灣日期時間 (start_date, start_clock, finish_date, finish_clock) 回填回 event 表後面的欄位（不需依賴 SQL Trigger！）
+          for (const ev of roundEvents) {
+            if (!ev.id) continue;
+            if (ev.run_id === run.id && ev.start_date && (ev.finish_date || !ev.finish_time)) continue;
+            const stSp = splitToTaiwanDateAndTime(ev.start_time);
+            const fnSp = splitToTaiwanDateAndTime(ev.finish_time);
+            const patchBody = {
+              run_id: run.id,
+              start_date: ev.start_date || stSp.date || null,
+              start_clock: ev.start_clock || stSp.clock || null,
+              finish_date: ev.finish_date || fnSp.date || null,
+              finish_clock: ev.finish_clock || fnSp.clock || null
+            };
+            ev.run_id = run.id;
+            ev.start_date = patchBody.start_date;
+            ev.start_clock = patchBody.start_clock;
+            ev.finish_date = patchBody.finish_date;
+            ev.finish_clock = patchBody.finish_clock;
+            fetch(`${SUPABASE_URL}/rest/v1/event?id=eq.${encodeURIComponent(ev.id)}`, {
+              method: 'PATCH',
+              headers: {
+                apikey: SUPABASE_KEY,
+                Authorization: `Bearer ${SUPABASE_KEY}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify(patchBody)
+            }).catch(() => {});
           }
         }
       }
