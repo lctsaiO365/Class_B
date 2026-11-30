@@ -1169,6 +1169,19 @@ async function deleteGroupRoundEvents(group, viewRound) {
       });
     }
   }
+
+  // 3. 同步刪除該組、該場次對應的 production_run 與 wip_timeline 紀錄，避免刪除 event 後 WIP 階梯圖仍殘留舊數據
+  const flowKey = getFlowKeyForRound(group, vr);
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/wip_timeline?group_id=eq.${encodeURIComponent(group)}&flow_key=eq.${encodeURIComponent(flowKey)}`, {
+      method: "DELETE",
+      headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
+    });
+    await fetch(`${SUPABASE_URL}/rest/v1/production_run?group_id=eq.${encodeURIComponent(group)}&flow_key=eq.${encodeURIComponent(flowKey)}`, {
+      method: "DELETE",
+      headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
+    });
+  } catch (e) {}
 }
 
 function updateFlowViewRoundUI() {
@@ -1593,11 +1606,21 @@ document.getElementById("deleteEntireGroupBtn").onclick = async () => {
       });
     }
 
-    // 2. 再向雲端直接刪除 group_id 等於該組的所有 event 紀錄（涵蓋第 1~10 次測試與正式實作）
+    // 2. 再向雲端直接刪除 group_id 等於該組的所有 event、wip_timeline 與 production_run 紀錄（涵蓋第 1~10 次測試與正式實作）
     await fetch(`${SUPABASE_URL}/rest/v1/event?group_id=eq.${encodeURIComponent(group)}`, {
       method: "DELETE",
       headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
     });
+    try {
+      await fetch(`${SUPABASE_URL}/rest/v1/wip_timeline?group_id=eq.${encodeURIComponent(group)}`, {
+        method: "DELETE",
+        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
+      });
+      await fetch(`${SUPABASE_URL}/rest/v1/production_run?group_id=eq.${encodeURIComponent(group)}`, {
+        method: "DELETE",
+        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
+      });
+    } catch (e) {}
 
     // 3. 重置該組的 station_wip 在製品庫存（回到目前檢視場次設定之初始備料，並排除 SYSTEM_MODE）
     const viewRound = getEffectiveViewRound();
@@ -2713,14 +2736,30 @@ async function deleteRecord(id) {
   }
   resetAutoLock();
   if (!confirm(`確定要刪除 ID: ${id} 嗎？`)) return;
+  const targetRow = (currentEvents || []).find(r => String(r.id) === String(id));
   const res = await fetch(`${SUPABASE_URL}/rest/v1/event?id=eq.${id}`, {
     method: "DELETE",
     headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
   });
   if (!res.ok) {
     alert("刪除失敗：" + res.statusText);
+  } else if (targetRow && targetRow.group_id) {
+    // 刪除單筆 event 後，同步清理該場次舊的 production_run / wip_timeline，讓下次 loadAll() 自動依剩餘 event 重建或清空
+    const isT = isTestProductId(targetRow.product_id);
+    const rRound = isT ? (getTestRoundFromProductId(targetRow.product_id) || 1) : null;
+    const flowKey = isT ? `${targetRow.group_id}-T${rRound}` : `${targetRow.group_id}-OFFICIAL`;
+    try {
+      await fetch(`${SUPABASE_URL}/rest/v1/wip_timeline?group_id=eq.${encodeURIComponent(targetRow.group_id)}&flow_key=eq.${encodeURIComponent(flowKey)}`, {
+        method: "DELETE",
+        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
+      });
+      await fetch(`${SUPABASE_URL}/rest/v1/production_run?group_id=eq.${encodeURIComponent(targetRow.group_id)}&flow_key=eq.${encodeURIComponent(flowKey)}`, {
+        method: "DELETE",
+        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
+      });
+    } catch (e) {}
   }
-  loadAll();
+  loadAll(true);
 }
 
 // 統計分析（嚴格依目前檢視場次 getEffectiveViewRound() 獨立計算，確保第 1 次與第 2 次測試成績互不影響）
@@ -3609,23 +3648,36 @@ async function ieUpdateWipDashboard(group,viewRound){
       .sort((a,b)=>Date.parse(a.start_time)-Date.parse(b.start_time));
 
     if(run && tablesReady){
-      const [dbChanges,dbEvents]=await Promise.all([
-        ieReadRows('wip_timeline',`run_id=eq.${run.id}&select=*&order=id.asc`).catch(()=>[]),
-        ieReadRows('event',`run_id=eq.${run.id}&select=*&order=start_time.asc`).catch(()=>[])
-      ]);
-      changes=dbChanges;
-      events=dbEvents;
-      if(!events.length || liveRoundEvents.length > events.length){
-        events=liveRoundEvents;
-      }
-      // 當有新打卡數據產生（或舊表尚未同步最新一筆 event 的開工/完工時間）時，自動同步重建最新 WIP 時間軸並更新圖表！
-      const latestEvMs = liveRoundEvents.length
-        ? Math.max(...liveRoundEvents.map(e=>Date.parse(e.finish_time||e.start_time)).filter(Number.isFinite))
-        : 0;
-      const runEndMs = run.ended_at ? Date.parse(run.ended_at) : 0;
-      if((!changes.length && events.length) || (liveRoundEvents.length > 0 && latestEvMs > runEndMs + 500)){
-        const built=await ieReconstructAndImportHistoricalWip(group,viewRound,flowKey,tablesReady,true);
-        if(built){run=built.run;changes=built.changes;events=built.events;}
+      // 若該場次的 event 加工紀錄已被刪光 (0 筆)，自動清除雲端殘留的 production_run 與 wip_timeline！
+      if(liveRoundEvents.length === 0){
+        try{
+          await fetch(`${SUPABASE_URL}/rest/v1/wip_timeline?group_id=eq.${encodeURIComponent(group)}&flow_key=eq.${encodeURIComponent(flowKey)}`,{
+            method:'DELETE',headers:{apikey:SUPABASE_KEY,Authorization:`Bearer ${SUPABASE_KEY}`}
+          });
+          await fetch(`${SUPABASE_URL}/rest/v1/production_run?group_id=eq.${encodeURIComponent(group)}&flow_key=eq.${encodeURIComponent(flowKey)}`,{
+            method:'DELETE',headers:{apikey:SUPABASE_KEY,Authorization:`Bearer ${SUPABASE_KEY}`}
+          });
+        }catch(e){}
+        run = null;
+      } else {
+        const [dbChanges,dbEvents]=await Promise.all([
+          ieReadRows('wip_timeline',`run_id=eq.${run.id}&select=*&order=id.asc`).catch(()=>[]),
+          ieReadRows('event',`run_id=eq.${run.id}&select=*&order=start_time.asc`).catch(()=>[])
+        ]);
+        changes=dbChanges;
+        events=dbEvents;
+        if(!events.length || liveRoundEvents.length !== events.length){
+          events=liveRoundEvents;
+        }
+        // 當打卡筆數變動（新增或刪除）或最新時間不一致時，自動同步重建最新 WIP 時間軸並更新圖表！
+        const latestEvMs = liveRoundEvents.length
+          ? Math.max(...liveRoundEvents.map(e=>Date.parse(e.finish_time||e.start_time)).filter(Number.isFinite))
+          : 0;
+        const runEndMs = run.ended_at ? Date.parse(run.ended_at) : 0;
+        if((!changes.length && events.length) || dbEvents.length !== liveRoundEvents.length || (liveRoundEvents.length > 0 && Math.abs(latestEvMs - runEndMs) > 500)){
+          const built=await ieReconstructAndImportHistoricalWip(group,viewRound,flowKey,tablesReady,true);
+          if(built){run=built.run;changes=built.changes;events=built.events;}
+        }
       }
     } else {
       const built=await ieReconstructAndImportHistoricalWip(group,viewRound,flowKey,tablesReady,false);
