@@ -145,6 +145,7 @@
 
     <button id="loadBtn" class="btn-primary">🔄 手動重新整理</button>
     <button id="downloadBtn" disabled>📥 下載 CSV</button>
+    <button id="downloadJsonBtn" disabled style="background:#0f766e; color:#fff; border:none; font-weight:bold;" title="下載老師規格書指定 Relay JSON 3.0（扁平五表 ta1_events ～ ta5_wip_timeline，供學生 JavaScript / Python 分析繪圖使用）">📦 下載 JSON</button>
     
     <!-- 常駐即時更新狀態標示 (無下拉選單，有新資料自動更新、無變動不閃爍) -->
     <div class="live-badge" style="user-select:none;" title="背景自動監聽雲端資料庫，有新資料時立即更新畫面，無新資料時保持穩定不閃爍">
@@ -1926,6 +1927,8 @@ async function loadAll(forceRender = false) {
     }
 
     document.getElementById("downloadBtn").disabled = currentEvents.length === 0;
+    const dlJsonBtn = document.getElementById("downloadJsonBtn");
+    if (dlJsonBtn) dlJsonBtn.disabled = currentEvents.length === 0;
 
     const now = new Date().toLocaleTimeString();
     if (hasTableDataChanged || hasFlowChanged) {
@@ -2481,24 +2484,50 @@ async function saveCustomFlow() {
   const viewRound = getEffectiveViewRound();
   const flowKey = getFlowKeyForRound(group, viewRound);
 
-  // 為該場次建立獨立的 station_flow 資料列 (group_id = G01-T1 ~ G01-T10 或 G01-OFFICIAL)
+  // 為該場次建立獨立的 station_flow 資料列 (group_id = G01-T1 ~ G01-T10 或 G01-OFFICIAL)，並自動補齊最終站 (next_station_id: null) 與乾淨 line_type: "MAIN"
   const payload = [];
   const basePayload = [];
+  const fromSet = new Set();
+  const toSet = new Set();
   rows.forEach(r => {
-    const from = r.querySelector(".from-st").value;
-    const to = r.querySelector(".to-st").value || null;
+    const from = (r.querySelector(".from-st").value || "").trim();
+    const to = (r.querySelector(".to-st").value || "").trim() || null;
+    if (!from) return;
+    fromSet.add(from);
+    if (to) toSet.add(to);
     payload.push({
       group_id: flowKey,
       station_id: from,
       station_name: from,
+      line_type: "MAIN",
       next_station_id: to
     });
     basePayload.push({
       group_id: group,
       station_id: from,
       station_name: from,
+      line_type: "MAIN",
       next_station_id: to
     });
+  });
+  // 若使用者未手動新增最終站列 (例如只設 ST01->ST02, ST02->ST03)，自動補齊 ST03 -> null
+  toSet.forEach(sinkSt => {
+    if (!fromSet.has(sinkSt)) {
+      payload.push({
+        group_id: flowKey,
+        station_id: sinkSt,
+        station_name: sinkSt,
+        line_type: "MAIN",
+        next_station_id: null
+      });
+      basePayload.push({
+        group_id: group,
+        station_id: sinkSt,
+        station_name: sinkSt,
+        line_type: "MAIN",
+        next_station_id: null
+      });
+    }
   });
 
   // 收集並保存原生零件投料設定與強制前置半成品初始備料 (subInit) 至該場次 flowKey
@@ -2560,7 +2589,7 @@ async function saveCustomFlow() {
     const combinedFlowPayload = (flowKey !== group && viewRound.isLive)
       ? [...payload, ...basePayload]
       : payload;
-    const postRes = await fetch(`${SUPABASE_URL}/rest/v1/station_flow`, {
+    let postRes = await fetch(`${SUPABASE_URL}/rest/v1/station_flow`, {
       method: "POST",
       headers: {
         apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY,
@@ -2568,6 +2597,18 @@ async function saveCustomFlow() {
       },
       body: JSON.stringify(combinedFlowPayload)
     });
+    if (!postRes.ok) {
+      // 相容未建立 line_type 欄位的舊版資料庫
+      const fallbackFlowPayload = combinedFlowPayload.map(({ line_type, ...rest }) => rest);
+      postRes = await fetch(`${SUPABASE_URL}/rest/v1/station_flow`, {
+        method: "POST",
+        headers: {
+          apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(fallbackFlowPayload)
+      });
+    }
 
     if (!postRes.ok) {
       const errText = await postRes.text();
@@ -3222,6 +3263,379 @@ document.getElementById("downloadBtn").onclick = () => {
   link.href = URL.createObjectURL(blob);
   link.download = `ie_chair_data_${document.getElementById("groupSelect").value}.csv`;
   link.click();
+};
+
+// 下載 Relay JSON 3.0 標準格式（符合老師《Relay JSON 3.0 與 JavaScript 教學資料分析平台建議》規格書：metadata + ta1_events ~ ta5_wip_timeline 扁平五表）
+document.getElementById("downloadJsonBtn").onclick = async () => {
+  if (currentEvents.length === 0) return;
+  const btn = document.getElementById("downloadJsonBtn");
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳ 打包 JSON 3.0 中...";
+
+  const toTwIso = (isoStr) => {
+    if (!isoStr) return null;
+    if (typeof isoStr === "string" && /\+08:00$/.test(isoStr)) return isoStr;
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return isoStr;
+    return new Date(d.getTime() + 8 * 60 * 60 * 1000).toISOString().replace("Z", "+08:00");
+  };
+
+  const cleanLineType = (val) => {
+    const cleaned = String(val || "MAIN")
+      .replace(/::[a-zA-Z0-9_]+/g, "")
+      .replace(/['"]/g, "")
+      .trim()
+      .toUpperCase();
+    return cleaned || "MAIN";
+  };
+
+  const formatRunName = (runCode) => {
+    const zhNums = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+    if (String(runCode).endsWith("-OFFICIAL")) return "正式生產實驗";
+    const m = String(runCode).match(/-T(\d+)$/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      const label = n >= 1 && n <= 10 ? zhNums[n] : String(n);
+      return `第${label}次實驗`;
+    }
+    return "生產實驗";
+  };
+
+  const isUuidLike = (v) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(v.trim());
+
+  try {
+    const selectedGroup = document.getElementById("groupSelect").value;
+    const headers = { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY };
+
+    // 同步讀取 station_flow、station_wip、production_run、wip_timeline
+    const flowQuery = selectedGroup === "ALL"
+      ? `select=*&order=group_id.asc,station_id.asc&limit=2000`
+      : `or=(group_id.eq.${encodeURIComponent(selectedGroup)},group_id.like.${encodeURIComponent(selectedGroup)}-*)&order=station_id.asc`;
+    const wipQuery = selectedGroup === "ALL"
+      ? `select=id,group_id,station_id,input_wip,output_wip,updated_at&limit=2000`
+      : `or=(group_id.eq.${encodeURIComponent(selectedGroup)},group_id.like.${encodeURIComponent(selectedGroup)}-*)&select=id,group_id,station_id,input_wip,output_wip,updated_at&limit=2000`;
+    const runQuery = selectedGroup === "ALL"
+      ? `select=*&order=created_at.asc&limit=1000`
+      : `group_id=eq.${encodeURIComponent(selectedGroup)}&select=*&order=created_at.asc&limit=500`;
+    const tlQuery = selectedGroup === "ALL"
+      ? `select=*&order=id.asc&limit=5000`
+      : `group_id=eq.${encodeURIComponent(selectedGroup)}&select=*&order=id.asc&limit=3000`;
+
+    const [fRes, wRes, rRes, tlRes] = await Promise.all([
+      fetch(`${SUPABASE_URL}/rest/v1/station_flow?${flowQuery}`, { headers }).catch(() => null),
+      fetch(`${SUPABASE_URL}/rest/v1/station_wip?${wipQuery}`, { headers }).catch(() => null),
+      fetch(`${SUPABASE_URL}/rest/v1/production_run?${runQuery}`, { headers }).catch(() => null),
+      fetch(`${SUPABASE_URL}/rest/v1/wip_timeline?${tlQuery}`, { headers }).catch(() => null)
+    ]);
+
+    const rawFlows = (fRes && fRes.ok) ? (await fRes.json()) : [];
+    const rawWips  = (wRes && wRes.ok) ? (await wRes.json()) : [];
+    const rawRuns  = (rRes && rRes.ok) ? (await rRes.json()) : [];
+    const dbTimeline = (tlRes && tlRes.ok) ? (await tlRes.json()) : [];
+
+    // 建立 production_run UUID 對照表 (runCode -> dbRunRow)
+    const dbRunByCode = new Map();
+    const dbRunCodeByUuid = new Map();
+    (Array.isArray(rawRuns) ? rawRuns : []).forEach(r => {
+      const code = String(r.flow_key || r.run_code || "").trim();
+      if (code) {
+        dbRunByCode.set(code, r);
+        if (r.id) dbRunCodeByUuid.set(String(r.id), code);
+      }
+    });
+
+    // 1. TA1 — 產品加工紀錄 (ta1_events)
+    //    • 移除重複的 *_date / *_clock 欄位
+    //    • 特殊供料值 9999 轉為 null，並以獨立欄位 supply_mode: "INFINITE" / "BUFFER" 表達
+    //    • run_id 統一為易讀實驗批次碼 (如 G24-T1)，原始資料庫 UUID 保留於 run_uuid
+    const roundsInEvents = new Map();
+    const ta1Events = currentEvents
+      .slice()
+      .sort((a, b) => Date.parse(a.start_time || 0) - Date.parse(b.start_time || 0))
+      .map(row => {
+        const grp = (row.group_id || "").trim().split("-")[0];
+        const isT = isTestProductId(row.product_id);
+        const rRound = isT ? (getTestRoundFromProductId(row.product_id) || 1) : null;
+        const runCode = isT ? `${grp}-T${rRound}` : `${grp}-OFFICIAL`;
+
+        if (!roundsInEvents.has(runCode)) {
+          roundsInEvents.set(runCode, {
+            group: grp,
+            flowKey: runCode,
+            viewRound: !isT
+              ? { mode: "OFFICIAL", round: null, label: "正式實作", isLive: false }
+              : { mode: "TEST", round: rRound, label: `第 ${rRound} 次測試`, isLive: false }
+          });
+        }
+
+        const rawBefore = row.wip_before_start;
+        const isInfinite = rawBefore === 9999 || (typeof rawBefore === "number" && rawBefore >= 9000);
+        const cleanBefore = (rawBefore === null || rawBefore === undefined || isInfinite) ? null : Number(rawBefore);
+        const cleanAfter = (row.wip_after_finish === null || row.wip_after_finish === undefined) ? null : Number(row.wip_after_finish);
+        const dbRun = dbRunByCode.get(runCode);
+        const rawUuid = isUuidLike(row.run_id) ? row.run_id : (dbRun?.id || null);
+
+        return {
+          id: String(row.id || ""),
+          group_id: grp,
+          run_id: runCode,
+          run_code: runCode,
+          run_uuid: rawUuid,
+          product_id: row.product_id || "",
+          station_id: (row.station_id || "").trim(),
+          start_time: toTwIso(row.start_time),
+          finish_time: toTwIso(row.finish_time),
+          duration_sec: row.duration_sec !== null && row.duration_sec !== undefined ? Number(row.duration_sec) : null,
+          status: row.status || "COMPLETED",
+          supply_mode: isInfinite ? "INFINITE" : "BUFFER",
+          wip_before_start: cleanBefore,
+          wip_after_finish: cleanAfter
+        };
+      });
+
+    // 2. TA4 — 生產實驗批次主表 (ta4_production_run)
+    //    確保每個出現在資料中的批次都有完整的 TA4 主表紀錄
+    const ta4Map = new Map();
+    for (const [runCode, info] of roundsInEvents.entries()) {
+      const batchEvs = ta1Events.filter(e => e.run_id === runCode);
+      const startList = batchEvs.map(e => Date.parse(e.start_time)).filter(Number.isFinite);
+      const endList = batchEvs.map(e => Date.parse(e.finish_time || e.start_time)).filter(Number.isFinite);
+      const dbRun = dbRunByCode.get(runCode);
+      const sMs = startList.length ? Math.min(...startList) : (dbRun?.started_at ? Date.parse(dbRun.started_at) : null);
+      const eMs = endList.length ? Math.max(...endList) : (dbRun?.ended_at ? Date.parse(dbRun.ended_at) : null);
+      const durSec = (sMs !== null && eMs !== null && eMs >= sMs) ? Number(((eMs - sMs) / 1000).toFixed(1)) : null;
+      const allDone = batchEvs.length > 0 && batchEvs.every(e => e.status === "COMPLETED");
+
+      ta4Map.set(runCode, {
+        run_id: runCode,
+        run_code: runCode,
+        run_uuid: dbRun?.id || batchEvs.find(e => e.run_uuid)?.run_uuid || null,
+        group_id: info.group,
+        run_name: formatRunName(runCode),
+        started_at: sMs !== null ? toTwIso(new Date(sMs).toISOString()) : toTwIso(dbRun?.started_at || null),
+        ended_at: eMs !== null ? toTwIso(new Date(eMs).toISOString()) : toTwIso(dbRun?.ended_at || null),
+        duration_sec: durSec,
+        status: allDone ? "CLOSED" : (dbRun?.status || "ACTIVE")
+      });
+    }
+    const ta4ProductionRun = Array.from(ta4Map.values()).sort((a, b) =>
+      a.group_id.localeCompare(b.group_id) || a.run_id.localeCompare(b.run_id)
+    );
+
+    // 3. TA2 — 工作站在製品紀錄 (ta2_station_wip)
+    //    • group_id 統一為純組別 (如 G24)，run_id 為批次碼 (如 G24-T1)，剔除無場次後綴的重複鏡像列
+    const suffixedWipGroups = new Set(
+      (Array.isArray(rawWips) ? rawWips : [])
+        .map(w => String(w.group_id || "").trim())
+        .filter(gid => gid.includes("-"))
+        .map(gid => gid.split("-")[0])
+    );
+    const latestRunByGroup = new Map();
+    ta4ProductionRun.forEach(r => latestRunByGroup.set(r.group_id, r.run_id));
+
+    const ta2StationWip = [];
+    const seenWipKeys = new Set();
+    (Array.isArray(rawWips) ? rawWips : []).forEach((w, idx) => {
+      const rawGid = String(w.group_id || "").trim();
+      if (!rawGid) return;
+      const hasSuffix = rawGid.includes("-");
+      const baseGrp = rawGid.split("-")[0];
+      if (!hasSuffix && suffixedWipGroups.has(baseGrp)) return; // 已有場次專屬快照，略過重複的底稿列
+      const runCode = hasSuffix ? rawGid : (latestRunByGroup.get(baseGrp) || `${baseGrp}-T1`);
+      const stId = String(w.station_id || "").trim();
+      const dedupKey = `${runCode}__${stId}`;
+      if (seenWipKeys.has(dedupKey)) return;
+      seenWipKeys.add(dedupKey);
+
+      const rawIn = w.input_wip;
+      const isInf = rawIn === 9999 || (typeof rawIn === "number" && rawIn >= 9000);
+      ta2StationWip.push({
+        id: String(w.id ?? `W${idx + 1}`),
+        group_id: baseGrp,
+        run_id: runCode,
+        run_code: runCode,
+        station_id: stId,
+        supply_mode: isInf ? "INFINITE" : "BUFFER",
+        input_wip: (rawIn === null || rawIn === undefined || isInf) ? null : Number(rawIn),
+        output_wip: w.output_wip === null || w.output_wip === undefined ? 0 : Number(w.output_wip),
+        updated_at: toTwIso(w.updated_at)
+      });
+    });
+    ta2StationWip.sort((a, b) => a.run_id.localeCompare(b.run_id) || a.station_id.localeCompare(b.station_id));
+
+    // 4. TA3 — 工作站流程設定 (ta3_station_flow)
+    //    • group_id 統一為純組別 (如 G24)，run_id 為批次碼 (如 G24-T1)
+    //    • 自動清洗 "'Main'::text" -> "MAIN"
+    //    • 去除無後綴重複底稿列，並自動補齊每個批次的最終站 (next_station_id: null)
+    const flowsByKey = new Map();
+    (Array.isArray(rawFlows) ? rawFlows : []).forEach(f => {
+      const k = String(f.group_id || "").trim();
+      if (!k) return;
+      if (!flowsByKey.has(k)) flowsByKey.set(k, []);
+      flowsByKey.get(k).push(f);
+    });
+
+    const targetRunCodes = new Set(roundsInEvents.keys());
+    flowsByKey.forEach((_, k) => {
+      if (k.includes("-")) targetRunCodes.add(k);
+    });
+
+    const ta3StationFlow = [];
+    const buildCleanFlowRowsForRun = (baseGrp, runCode, sourceRows) => {
+      const edgeMap = new Map();
+      const outgoingNonNull = new Set();
+      sourceRows.forEach(s => {
+        const st = String(s.station_id || "").trim();
+        const nxt = s.next_station_id ? String(s.next_station_id).trim() : null;
+        if (!st) return;
+        if (nxt) outgoingNonNull.add(st);
+        const ek = `${st}__${nxt || "NULL"}`;
+        if (!edgeMap.has(ek)) {
+          edgeMap.set(ek, {
+            group_id: baseGrp,
+            run_id: runCode,
+            run_code: runCode,
+            station_id: st,
+            station_name: String(s.station_name || st).trim() || st,
+            line_type: cleanLineType(s.line_type),
+            next_station_id: nxt
+          });
+        }
+      });
+
+      const runRows = [];
+      const fromStations = new Set();
+      const toStations = new Set();
+      edgeMap.forEach(item => {
+        // 若某工站已有明確下游連線，忽略多餘的 null 列
+        if (item.next_station_id === null && outgoingNonNull.has(item.station_id)) return;
+        runRows.push(item);
+        fromStations.add(item.station_id);
+        if (item.next_station_id) toStations.add(item.next_station_id);
+      });
+
+      // 自動補齊最終站 (next_station_id: null)
+      toStations.forEach(sinkSt => {
+        if (!fromStations.has(sinkSt)) {
+          runRows.push({
+            group_id: baseGrp,
+            run_id: runCode,
+            run_code: runCode,
+            station_id: sinkSt,
+            station_name: sinkSt,
+            line_type: "MAIN",
+            next_station_id: null
+          });
+        }
+      });
+
+      runRows.sort((a, b) => a.station_id.localeCompare(b.station_id) || String(a.next_station_id || "").localeCompare(String(b.next_station_id || "")));
+      return runRows;
+    };
+
+    Array.from(targetRunCodes).sort().forEach(runCode => {
+      const baseGrp = runCode.split("-")[0];
+      if (selectedGroup !== "ALL" && baseGrp !== selectedGroup) return;
+      let src = flowsByKey.get(runCode);
+      if (!src || src.length === 0) {
+        src = flowsByKey.get(baseGrp);
+      }
+      if ((!src || src.length === 0) && roundsInEvents.has(runCode)) {
+        const info = roundsInEvents.get(runCode);
+        const rEvs = currentEvents.filter(e => e.group_id === info.group && isEventInTargetRoundAllStatus(e, info.viewRound));
+        src = ieResolveFlowSnapshotForHistorical(info.group, info.flowKey, rEvs);
+      }
+      if (src && src.length > 0) {
+        ta3StationFlow.push(...buildCleanFlowRowsForRun(baseGrp, runCode, src));
+      }
+    });
+
+    // 5. TA5 — WIP 變動時間序列 (ta5_wip_timeline)
+    //    優先取雲端 wip_timeline，若有場次尚未匯入則自動即時推算補齊，並移除重複的 event_date / event_clock
+    const existingFlowKeys = new Set(
+      (Array.isArray(dbTimeline) ? dbTimeline : []).map(x => String(x.flow_key || dbRunCodeByUuid.get(String(x.run_id || "")) || "").trim())
+    );
+    const mergedTimeline = Array.isArray(dbTimeline) ? [...dbTimeline] : [];
+    for (const [runCode, info] of roundsInEvents.entries()) {
+      if (!existingFlowKeys.has(runCode)) {
+        const built = await ieReconstructAndImportHistoricalWip(info.group, info.viewRound, info.flowKey, false, false);
+        if (built && Array.isArray(built.changes) && built.changes.length > 0) {
+          built.changes.forEach(c => {
+            const parts = String(c.buffer_id || "").split("_");
+            mergedTimeline.push({
+              id: c.id,
+              run_id: built.run?.id || null,
+              group_id: c.group_id,
+              flow_key: c.flow_key || runCode,
+              buffer_id: c.buffer_id,
+              from_station: parts[0] || c.station_id,
+              to_station: parts[1] || null,
+              event_type: c.action,
+              delta_wip: c.delta,
+              wip_after: c.wip_after,
+              event_time: c.event_time,
+              source_event_id: c.event_id || null
+            });
+          });
+        }
+      }
+    }
+
+    const ta5WipTimeline = mergedTimeline.map((t, idx) => {
+      const parts = String(t.buffer_id || "").split("_");
+      const baseGrp = String(t.group_id || "").trim().split("-")[0];
+      const runCode = String(t.flow_key || t.run_code || dbRunCodeByUuid.get(String(t.run_id || "")) || latestRunByGroup.get(baseGrp) || `${baseGrp}-T1`).trim();
+      const rawUuid = isUuidLike(t.run_id) ? t.run_id : (ta4Map.get(runCode)?.run_uuid || null);
+      return {
+        id: String(t.id ?? `B${idx + 1}`),
+        group_id: baseGrp,
+        run_id: runCode,
+        run_code: runCode,
+        run_uuid: rawUuid,
+        buffer_id: t.buffer_id || null,
+        from_station: t.from_station || parts[0] || null,
+        to_station: t.to_station || parts[1] || null,
+        event_time: toTwIso(t.event_time),
+        event_type: t.event_type || t.action || "START_CONSUME",
+        delta_wip: Number(t.delta_wip ?? t.delta ?? 0),
+        wip_after: Number(t.wip_after ?? 0),
+        source_event_id: t.source_event_id || t.event_id || null
+      };
+    });
+
+    const distinctGroupIds = Array.from(new Set([
+      ...ta1Events.map(r => r.group_id),
+      ...ta3StationFlow.map(r => r.group_id),
+      ...ta4ProductionRun.map(r => r.group_id)
+    ].filter(Boolean))).sort();
+
+    const jsonPayload = {
+      metadata: {
+        relay_schema_version: "3.0",
+        timezone: "Asia/Taipei",
+        exported_at: toTwIso(new Date().toISOString()),
+        group_count: distinctGroupIds.length,
+        group_ids: distinctGroupIds
+      },
+      ta1_events: ta1Events,
+      ta2_station_wip: ta2StationWip,
+      ta3_station_flow: ta3StationFlow,
+      ta4_production_run: ta4ProductionRun,
+      ta5_wip_timeline: ta5WipTimeline
+    };
+
+    const blob = new Blob([JSON.stringify(jsonPayload, null, 2)], { type: "application/json;charset=utf-8;" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = selectedGroup === "ALL" ? "relay_db.json" : `relay_db_${selectedGroup}.json`;
+    link.click();
+  } catch (err) {
+    alert("匯出 JSON 失敗：" + err.message);
+  } finally {
+    btn.disabled = currentEvents.length === 0;
+    btn.textContent = origText;
+  }
 };
 
 // ===== 2026 WIP event timeline / Starved analysis =====
