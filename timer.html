@@ -695,6 +695,7 @@ let kitCount = 0;              // 當前可齊套組裝數
 let snapWipBeforeStart = 0;    // 開工瞬間齊套數
 
 let isWorking = false;
+let pendingCloudModeUpdate = null; // 🛡️ 計時作業進行中若雲端場次變動，暫存至本件完工後再套用，避免開工/完工跨場次錯亂
 let startTime = null;
 let timerInterval = null;
 
@@ -1592,16 +1593,22 @@ async function autoSyncLive() {
           const decodedMode = decodeSystemModeInput(targetRow.input_wip);
           const decodedCd = decodeSystemCooldownOutput(targetRow.output_wip);
           if (decodedMode.mode !== currentSystemMode || decodedMode.round !== currentTestRound) {
-            currentSystemMode = decodedMode.mode;
-            currentTestRound = decodedMode.round;
-            try {
-              localStorage.setItem("ie_chair_test_round", String(currentTestRound));
-              localStorage.setItem(`ie_chair_test_round_${groupId}`, String(currentTestRound));
-            } catch(e) {}
-            updateModeBadgeUI();
-            await updateFlowInfo();
-            await fetchWipData();
-            if (!isWorking) await syncHistoryFromDb();
+            if (isWorking) {
+              // 🛡️ 正在計時某件產品時，鎖定當下場次不中途切換，待本件完工存檔後再套用新場次
+              pendingCloudModeUpdate = { mode: decodedMode.mode, round: decodedMode.round };
+            } else {
+              pendingCloudModeUpdate = null;
+              currentSystemMode = decodedMode.mode;
+              currentTestRound = decodedMode.round;
+              try {
+                localStorage.setItem("ie_chair_test_round", String(currentTestRound));
+                localStorage.setItem(`ie_chair_test_round_${groupId}`, String(currentTestRound));
+              } catch(e) {}
+              updateModeBadgeUI();
+              await updateFlowInfo();
+              await fetchWipData();
+              await syncHistoryFromDb();
+            }
           }
           if (decodedCd.startCd !== currentCooldownSec || decodedCd.finishCd !== currentFinishCooldownSec || decodedCd.maxWip !== currentMaxWip) {
             currentCooldownSec = decodedCd.startCd;
@@ -2509,6 +2516,20 @@ async function handleFinishWork(source = "SCAN") {
 
     isWorking = false;
     document.getElementById("timerDisplay").textContent = "00:00.0";
+    // 若計時中途雲端場次已切換，於本件安全存檔後才套用新場次
+    if (pendingCloudModeUpdate) {
+      currentSystemMode = pendingCloudModeUpdate.mode;
+      currentTestRound = pendingCloudModeUpdate.round;
+      pendingCloudModeUpdate = null;
+      try {
+        localStorage.setItem("ie_chair_test_round", String(currentTestRound));
+        localStorage.setItem(`ie_chair_test_round_${groupId}`, String(currentTestRound));
+      } catch (e) {}
+      updateModeBadgeUI();
+      await updateFlowInfo();
+      await fetchWipData();
+      await syncHistoryFromDb();
+    }
     await computeKitting();
     if (!isRootStation && kitCount <= 0) {
       stopAllMaterialChimes();

@@ -187,6 +187,7 @@
         <button id="modeOfficialBtn" onclick="changeSystemMode(1)" style="padding:4px 10px; font-size:12px; font-weight:bold; border-radius:6px; border:1px solid #cbd5e1; background:#fff; color:#64748b; cursor:pointer;" title="點擊切換為正式實作評分模式（僅管理員可調整）">
           🏆 正式實作 (評分)
         </button>
+        <span id="modeScopeBadge" style="padding:3px 8px; font-size:11px; font-weight:bold; border-radius:6px; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; white-space:nowrap;" title="單一組別時只會更改本組專屬設定，絕不影響其他組別；切換至 ALL 才會更新全班預設">🎯 僅影響本組</span>
       </span>
     </div>
 
@@ -214,8 +215,11 @@
           <option value="5">5 秒</option>
         </select>
       </div>
-      <button id="groupLinksModalBtn" onclick="openGroupLinksModal()" style="display:none; padding:6px 12px; font-size:12px; font-weight:bold; border-radius:8px; border:1px solid #0284c7; background:#e0f2fe; color:#0369a1; cursor:pointer;" title="產生並複製 G01~G20 各組專屬工蓋螢幕與 QR Code 連結">
+      <button id="groupLinksModalBtn" onclick="openGroupLinksModal()" style="display:none; padding:6px 12px; font-size:12px; font-weight:bold; border-radius:8px; border:1px solid #0284c7; background:#e0f2fe; color:#0369a1; cursor:pointer;" title="產生並複製各組專屬工蓋螢幕與 QR Code 連結">
         🔗 各組專屬網址清單
+      </button>
+      <button id="groupConfigModalBtn" onclick="openGroupConfigModal()" style="display:none; padding:6px 12px; font-size:12px; font-weight:bold; border-radius:8px; border:1px solid #0f766e; background:#ccfbf1; color:#0f766e; cursor:pointer;" title="管理員手動調整最大組別數與 TA 區隔組別，直接儲存至雲端同步所有頁面（不須外部設定檔）">
+        ⚙️ 組別設定
       </button>
       <button id="changePinBtn" onclick="changeAdminPin()" style="display:none; padding:6px 10px; font-size:12px; border-radius:8px; border:1px solid #cbd5e1; background:#fff; color:#475569; cursor:pointer;" title="變更管理員密碼">
         ⚙️ 改密碼
@@ -484,7 +488,7 @@
   <div id="groupLinksModal" class="modal">
     <div class="modal-content" style="max-width: 780px; max-height: 85vh; overflow-y: auto;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <h3 style="margin:0; color:#0f172a;">🔗 各組專屬「工蓋螢幕 ➔ QR Code」綁定網址清單 (G01 ~ G20)</h3>
+        <h3 style="margin:0; color:#0f172a;">🔗 各組專屬「工蓋螢幕 ➔ QR Code」綁定網址清單（雲端組別設定動態產生）</h3>
         <button onclick="closeGroupLinksModal()" style="padding:4px 10px; font-size:13px;">✕ 關閉</button>
       </div>
       <div style="font-size:13px; color:#334155; background:#f0f9ff; border:1px solid #bae6fd; padding:10px 12px; border-radius:8px; margin-bottom:12px; line-height:1.6;">
@@ -495,16 +499,120 @@
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
         <span style="font-size:12px; color:#64748b;" id="currentSiteBaseHint"></span>
         <button type="button" class="btn-primary" onclick="copyAllGroupLinks()" style="font-size:13px; padding:6px 14px;">
-          📋 一鍵複製全部 20 組專屬網址清單 (可貼至 Line / 教學平台)
+          📋 一鍵複製全部組別專屬網址清單 (可貼至 Line / 教學平台)
         </button>
       </div>
       <div id="groupLinksListContainer" style="display:flex; flex-direction:column; gap:6px;"></div>
     </div>
   </div>
 
+  <!-- ⚙️ 管理員雲端組別設定 Modal（免 groups_config.js，直接同步至雲端資料庫） -->
+  <div id="groupConfigModal" class="modal">
+    <div class="modal-content" style="max-width: 540px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h3 style="margin:0; color:#0f766e;">⚙️ 管理員雲端組別設定（免外掛設定檔）</h3>
+        <button onclick="closeGroupConfigModal()" style="padding:4px 10px; font-size:13px;">✕ 關閉</button>
+      </div>
+      <div style="font-size:12.5px; color:#334155; background:#f0fdfa; border:1px solid #99f6e4; padding:10px 12px; border-radius:8px; margin-bottom:12px; line-height:1.6;">
+        💡 預設為 <b>50 組（G01~G50）</b>，以 <b>G23~G25 為 TA 組</b> 區隔乙班（G01~G22）與甲班（G26~G50）。<br>
+        儲存後會直接寫入雲端資料庫，<b>工蓋螢幕、QR Code 頁與所有分析看板</b>重新整理即自動同步！
+      </div>
+      <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
+        <label style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+          <b>最大組別編號 (G01 ~ G__)：</b>
+          <input type="number" id="cfgMaxGroupInput" min="1" max="99" value="50" style="width:120px; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-weight:bold;" />
+        </label>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+          <b>TA 測試組區間（作為甲乙班區隔）：</b>
+          <div style="display:flex; align-items:center; gap:6px;">
+            G<input type="number" id="cfgTaStartInput" min="1" max="99" value="23" style="width:62px; padding:5px; font-weight:bold; border:1px solid #cbd5e1; border-radius:6px;" /> ~
+            G<input type="number" id="cfgTaEndInput" min="1" max="99" value="25" style="width:62px; padding:5px; font-weight:bold; border:1px solid #cbd5e1; border-radius:6px;" />
+          </div>
+        </div>
+        <div id="cfgPreviewRangeHint" style="font-size:12px; color:#0f766e; background:#f8fafc; padding:8px 10px; border-radius:8px; border:1px solid #e2e8f0;">
+          乙班：G01 ~ G22 ｜ TA組：G23 ~ G25 ｜ 甲班：G26 ~ G50
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+        <button type="button" onclick="closeGroupConfigModal()" style="background:#f1f5f9; border:1px solid #cbd5e1; color:#1e293b; padding:7px 12px; border-radius:8px; font-weight:bold; cursor:pointer;">取消</button>
+        <button type="button" onclick="saveGroupConfigToCloud()" style="background:#0f766e; color:#fff; border:none; padding:7px 16px; border-radius:8px; font-weight:bold; cursor:pointer;">☁️ 儲存並同步雲端</button>
+      </div>
+    </div>
+  </div>
+
 <script>
 const SUPABASE_URL = "https://dnbngzuwaltmkalfyydk.supabase.co";
 const SUPABASE_KEY = "sb_publishable_DeHuWKMzk_smJiNPn4XJfw_-q0MiP-s";
+
+// ☁️ 內建 50 組 + 雲端 Supabase (station_wip: SYSTEM / GROUP_CONFIG) 動態組別設定（完全不需要 groups_config.js！）
+function buildGroupConfigObj(maxN = 50, taStart = 23, taEnd = 25) {
+  const m = Math.min(99, Math.max(1, parseInt(maxN, 10) || 50));
+  const ts = Math.min(m, Math.max(1, parseInt(taStart, 10) || 23));
+  const te = Math.min(m, Math.max(ts, parseInt(taEnd, 10) || 25));
+  const pad = n => "G" + String(n).padStart(2, "0");
+  const taGroups = [];
+  for (let i = ts; i <= te; i++) taGroups.push(pad(i));
+  const sections = [];
+  if (ts > 1) sections.push({ id: "CLASS_B", label: "乙班", from: 1, to: ts - 1 });
+  sections.push({ id: "TA", label: "TA組", from: ts, to: te });
+  if (te < m) sections.push({ id: "CLASS_A", label: "甲班", from: te + 1, to: m });
+  return { maxGroupNumber: m, taStart: ts, taEnd: te, taGroups, classSections: sections };
+}
+
+(function initLocalGroupConfig() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("ie_chair_cloud_group_cfg") || "null"); } catch (e) {}
+  window.IE_SYSTEM_CONFIG = saved
+    ? buildGroupConfigObj(saved.maxGroupNumber, saved.taStart, saved.taEnd)
+    : buildGroupConfigObj(50, 23, 25);
+  window.getAllGroupIds = () => Array.from({ length: window.IE_SYSTEM_CONFIG.maxGroupNumber }, (_, i) => "G" + String(i + 1).padStart(2, "0"));
+  window.getGroupSectionLabel = (gid) => {
+    const n = parseInt(String(gid).replace(/\D/g, ""), 10);
+    const sec = (window.IE_SYSTEM_CONFIG.classSections || []).find(s => n >= s.from && n <= s.to);
+    return sec ? sec.label : "";
+  };
+  window.populateGroupSelect = (selectEl, opts = {}) => {
+    if (!selectEl) return;
+    const prev = selectEl.value;
+    const extraTail = Array.from(selectEl.options).filter(o => o.value === "ALL").map(o => ({ v: o.value, t: o.textContent }));
+    selectEl.innerHTML = "";
+    window.getAllGroupIds().forEach(g => {
+      const o = document.createElement("option");
+      const sec = window.getGroupSectionLabel(g);
+      o.value = g;
+      o.textContent = sec ? `${g}（${sec}）` : g;
+      selectEl.appendChild(o);
+    });
+    extraTail.forEach(x => { const o = document.createElement("option"); o.value = x.v; o.textContent = x.t; selectEl.appendChild(o); });
+    const ids = window.getAllGroupIds();
+    selectEl.value = (prev && (ids.includes(prev) || prev === "ALL")) ? prev : (opts.defaultValue || ids[0]);
+  };
+})();
+
+let ALL_GROUP_IDS = window.getAllGroupIds();
+window.populateGroupSelect(document.getElementById("groupSelect"), { defaultValue: "G02" });
+
+async function syncGroupConfigFromCloud() {
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/station_wip?group_id=eq.SYSTEM&station_id=eq.GROUP_CONFIG&select=input_wip,output_wip&limit=1`,
+      { headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY } }
+    );
+    if (!res.ok) return;
+    const rows = await res.json();
+    if (Array.isArray(rows) && rows.length > 0) {
+      const maxN = parseInt(rows[0].input_wip, 10) || 50;
+      const outCode = parseInt(rows[0].output_wip, 10) || 2325;
+      const taS = Math.floor(outCode / 100) || 23;
+      const taE = (outCode % 100) || 25;
+      window.IE_SYSTEM_CONFIG = buildGroupConfigObj(maxN, taS, taE);
+      localStorage.setItem("ie_chair_cloud_group_cfg", JSON.stringify(window.IE_SYSTEM_CONFIG));
+      ALL_GROUP_IDS = window.getAllGroupIds();
+      window.populateGroupSelect(document.getElementById("groupSelect"), { defaultValue: "G02" });
+    }
+  } catch (e) {}
+}
+syncGroupConfigFromCloud();
 
 mermaid.initialize({ startOnLoad: false, theme: 'neutral' });
 
@@ -616,13 +724,19 @@ document.getElementById("groupSelect").onchange = function() {
     return;
   }
   localStorage.setItem("ie_chair_selected_group", this.value);
+  pendingSelectedTestRound = null;
+  currentTableFilter = "ALL";
+  currentTestRoundFilter = "ALL_TEST";
+  const filterTestSel = document.getElementById("filterTestRoundSelect");
+  if (filterTestSel) filterTestSel.value = "ALL_TEST";
   lastLocalModeChangeAt = 0; // 切換組別時立即讀取該組獨立的測試場次進度
   const savedGrpMode = localStorage.getItem(`ie_chair_system_mode_${this.value}`);
   const savedGrpRound = localStorage.getItem(`ie_chair_test_round_${this.value}`);
   if (savedGrpMode !== null) currentSystemMode = parseInt(savedGrpMode, 10) || 0;
   if (savedGrpRound !== null) currentTestRound = Math.min(10, Math.max(1, parseInt(savedGrpRound, 10) || 1));
   updateModeButtonsUI();
-  loadAll();
+  updateFlowViewRoundUI();
+  loadAll(true);
 };
 document.getElementById("loadBtn").onclick = () => loadAll(true);
 
@@ -713,6 +827,10 @@ function onTestRoundSelectChange(val) {
   const parsed = parseInt(val, 10);
   if (!isNaN(parsed) && parsed >= 1 && parsed <= 10) {
     pendingSelectedTestRound = parsed;
+    // 同步下方即時看板的「檢視場次」與資料篩選至同一測試組數
+    const filterSel = document.getElementById("filterTestRoundSelect");
+    if (filterSel) filterSel.value = String(parsed);
+    setTestRoundTableFilter(String(parsed));
   }
 }
 
@@ -773,6 +891,22 @@ function updateModeButtonsUI() {
     }
     if (testRoundBox) testRoundBox.style.opacity = "1";
   }
+
+  const scopeBadge = document.getElementById("modeScopeBadge");
+  if (scopeBadge) {
+    const activeGrp = urlLockedGroup || (document.getElementById("groupSelect") ? document.getElementById("groupSelect").value : "ALL");
+    if (activeGrp && activeGrp !== "ALL") {
+      scopeBadge.textContent = `🎯 僅影響 ${activeGrp}`;
+      scopeBadge.style.background = "#eff6ff";
+      scopeBadge.style.color = "#1d4ed8";
+      scopeBadge.style.borderColor = "#93c5fd";
+    } else {
+      scopeBadge.textContent = `🌐 影響全班預設 (ALL)`;
+      scopeBadge.style.background = "#fef3c7";
+      scopeBadge.style.color = "#b45309";
+      scopeBadge.style.borderColor = "#fcd34d";
+    }
+  }
 }
 
 // 雲端模式安全寫入：各組獨立進度 (GROUP_MODE) 優先，讓 G01 測第 1 次、G02 測第 10 次完全互不干擾；若為 ALL 則寫入 SYSTEM_MODE
@@ -783,7 +917,7 @@ async function upsertSystemModeCloud(modeVal, roundVal, startCdVal, finishCdVal,
     const grpSelectEl = document.getElementById("groupSelect");
     const grp = targetGroup || urlLockedGroup || (grpSelectEl ? grpSelectEl.value : "ALL");
 
-    // 1. 單一組別模式 (G01 ~ G20)：寫入該組專屬的 GROUP_MODE，完全不影響其他組別的測試進度
+    // 1. 單一組別模式 (G01 ~ G50)：嚴格只寫入該組專屬的 GROUP_MODE，絕不更動全域 SYSTEM_MODE，100% 不影響其他組別！
     if (grp && grp !== "ALL") {
       try {
         localStorage.setItem(`ie_chair_system_mode_${grp}`, String(modeVal));
@@ -810,9 +944,10 @@ async function upsertSystemModeCloud(modeVal, roundVal, startCdVal, finishCdVal,
           body: JSON.stringify({ group_id: grp, station_id: "GROUP_MODE", input_wip: inVal, output_wip: outVal })
         });
       }
+      return;
     }
 
-    // 2. 同步更新全域 SYSTEM_MODE (確保雲端 GitHub Pages 上的 timer.html 掃碼時也能立即讀到最新場次)
+    // 2. 僅在選擇「ALL (全班組別)」時，才更新全域 SYSTEM_MODE（作為尚未自訂組別之全班預設）
     const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/station_wip?station_id=eq.SYSTEM_MODE&select=id`, {
       headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
     });
@@ -880,7 +1015,8 @@ async function resetGroupWipForNewRound(group, viewRound) {
         headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
       });
       const existFlow = await chkFlow.json();
-      const baseFlow = (window.cachedGroupFlows && (window.cachedGroupFlows[flowKey] || window.cachedGroupFlows[group])) || [];
+      const rawBaseFlow = (window.cachedGroupFlows && (window.cachedGroupFlows[flowKey] || window.cachedGroupFlows[group])) || [];
+      const baseFlow = (typeof dedupeFlowRows === "function") ? dedupeFlowRows(rawBaseFlow) : rawBaseFlow;
       if ((!Array.isArray(existFlow) || existFlow.length === 0) && baseFlow.length > 0) {
         const roundFlowPayload = baseFlow.map(item => ({
           group_id: flowKey,
@@ -1051,6 +1187,15 @@ async function changeSystemMode(newMode) {
     await upsertSystemModeCloud(newMode, currentTestRound, currentCooldownSec, currentFinishCooldownSec, group);
     lastLocalModeChangeAt = Date.now();
 
+    // 同步下方即時看板的「檢視場次」至剛切換的模式/組數
+    if (newMode === 1) {
+      setTableFilter("OFFICIAL");
+    } else {
+      const filterSel = document.getElementById("filterTestRoundSelect");
+      if (filterSel) filterSel.value = String(currentTestRound);
+      setTestRoundTableFilter(String(currentTestRound));
+    }
+
     alert(`✓ 已將${scopeLabel}切換為【${newMode === 1 ? '🏆 正式實作 (評分)' : `🧪 測試練習 (第 ${currentTestRound} 次測試)`}】！`);
   } finally {
     isSwitchingModeOrRound = false;
@@ -1081,7 +1226,10 @@ async function changeSystemCooldown() {
   await upsertSystemModeCloud(currentSystemMode, currentTestRound, currentCooldownSec, currentFinishCooldownSec);
   const group = document.getElementById("groupSelect").value;
   if (group !== "ALL") {
-    renderFlowDiagram(group);
+    renderFlowDiagram(group, true);
+    if (typeof ieUpdateWipDashboard === "function") {
+      ieUpdateWipDashboard(group, getEffectiveViewRound());
+    }
   }
 }
 
@@ -1242,11 +1390,20 @@ function updateFlowViewRoundUI() {
 }
 
 function onFlowViewRoundChange(val) {
+  const topRoundSel = document.getElementById("testRoundSelect");
   if (val === "AUTO") {
+    pendingSelectedTestRound = null;
+    if (topRoundSel) topRoundSel.value = String(currentTestRound);
     setTableFilter("ALL");
   } else if (val === "OFFICIAL") {
+    pendingSelectedTestRound = null;
     setTableFilter("OFFICIAL");
   } else {
+    const parsed = parseInt(val, 10);
+    if (!isNaN(parsed) && parsed >= 1 && parsed <= 10) {
+      pendingSelectedTestRound = parsed;
+      if (topRoundSel) topRoundSel.value = String(parsed);
+    }
     const sel = document.getElementById("filterTestRoundSelect");
     if (sel) sel.value = String(val);
     setTestRoundTableFilter(String(val));
@@ -1282,7 +1439,10 @@ function setTableFilter(filter) {
   showTable(currentEvents);
   const group = document.getElementById("groupSelect").value;
   if (group !== "ALL") {
-    renderFlowDiagram(group);
+    renderFlowDiagram(group, true);
+    if (typeof ieUpdateWipDashboard === "function") {
+      ieUpdateWipDashboard(group, getEffectiveViewRound());
+    }
   }
 }
 
@@ -1313,7 +1473,10 @@ function setTestRoundTableFilter(val) {
   showTable(currentEvents);
   const group = document.getElementById("groupSelect").value;
   if (group !== "ALL") {
-    renderFlowDiagram(group);
+    renderFlowDiagram(group, true);
+    if (typeof ieUpdateWipDashboard === "function") {
+      ieUpdateWipDashboard(group, getEffectiveViewRound());
+    }
   }
 }
 
@@ -1351,6 +1514,7 @@ function updateAdminUI() {
   const readonlyModeBadge = document.getElementById("readonlyModeBadge");
   const adminModeControls = document.getElementById("adminModeControls");
   const groupLinksModalBtn = document.getElementById("groupLinksModalBtn");
+  const groupConfigModalBtn = document.getElementById("groupConfigModalBtn");
   const changePinBtn = document.getElementById("changePinBtn");
   const openFlowEditorBtn = document.getElementById("openFlowEditorBtn");
   const deleteAllBtn = document.getElementById("deleteAllBtn");
@@ -1393,6 +1557,7 @@ function updateAdminUI() {
     if (adminModeControls) adminModeControls.style.display = "inline-flex";
     if (adminCooldownBox) adminCooldownBox.style.display = "inline-flex";
     if (groupLinksModalBtn) groupLinksModalBtn.style.display = urlLockedGroup ? "none" : "inline-flex";
+    if (groupConfigModalBtn) groupConfigModalBtn.style.display = urlLockedGroup ? "none" : "inline-flex";
     if (changePinBtn) changePinBtn.style.display = urlLockedGroup ? "none" : "inline-flex";
     if (openFlowEditorBtn) openFlowEditorBtn.style.display = "inline-flex";
     if (deleteAllBtn) deleteAllBtn.style.display = "inline-flex";
@@ -1411,6 +1576,7 @@ function updateAdminUI() {
     if (adminModeControls) adminModeControls.style.display = "none";
     if (adminCooldownBox) adminCooldownBox.style.display = "none";
     if (groupLinksModalBtn) groupLinksModalBtn.style.display = "none";
+    if (groupConfigModalBtn) groupConfigModalBtn.style.display = "none";
     if (changePinBtn) changePinBtn.style.display = "none";
     if (openFlowEditorBtn) openFlowEditorBtn.style.display = "none";
     if (deleteAllBtn) deleteAllBtn.style.display = "none";
@@ -1443,15 +1609,16 @@ function openGroupLinksModal() {
     baseHint.innerHTML = `🌐 目前網站根目錄：<code>${baseDir}</code>`;
   }
   container.innerHTML = "";
-  for (let i = 1; i <= 25; i++) {
-    const g = `G${String(i).padStart(2, "0")}`;
+  for (const g of ALL_GROUP_IDS) {
+    const secLbl = (typeof window.getGroupSectionLabel === "function") ? window.getGroupSectionLabel(g) : "";
+    const gBadge = secLbl ? `${g} (${secLbl})` : g;
     const screenUrl = `${baseDir}工蓋螢幕.html?group=${g}&lock=1`;
     const qrUrl = `${baseDir}qrcode.html?group=${g}&lock=1`;
     const row = document.createElement("div");
     row.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; flex-wrap:wrap; font-size:13px;";
     row.innerHTML = `
       <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:260px;">
-        <span style="font-weight:800; color:#1d4ed8; background:#eff6ff; padding:3px 8px; border-radius:6px; border:1px solid #bfdbfe;">${g}</span>
+        <span style="font-weight:800; color:#1d4ed8; background:#eff6ff; padding:3px 8px; border-radius:6px; border:1px solid #bfdbfe;">${gBadge}</span>
         <input type="text" readonly value="${screenUrl}" style="flex:1; padding:4px 8px; font-size:12px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#334155;" onclick="this.select()">
       </div>
       <div style="display:flex; align-items:center; gap:6px;">
@@ -1472,15 +1639,60 @@ function closeGroupLinksModal() {
 function copyAllGroupLinks() {
   const baseDir = getSiteDirBaseUrl();
   const lines = ["【IE Chair 各組專屬工蓋螢幕監控網址 (內附前往該組 QR Code 連結)】"];
-  for (let i = 1; i <= 25; i++) {
-    const g = `G${String(i).padStart(2, "0")}`;
-    lines.push(`${g} 專屬看板：${baseDir}工蓋螢幕.html?group=${g}&lock=1`);
+  for (const g of ALL_GROUP_IDS) {
+    const secLbl = (typeof window.getGroupSectionLabel === "function") ? window.getGroupSectionLabel(g) : "";
+    lines.push(`${g}${secLbl ? ` (${secLbl})` : ""} 專屬看板：${baseDir}工蓋螢幕.html?group=${g}&lock=1`);
   }
   const text = lines.join("\n");
   if (navigator.clipboard) {
     navigator.clipboard.writeText(text).then(() => {
-      alert("✓ 已複製 G01 ~ G25 全部 25 組專屬網址清單！可直接貼上至 Line 群組或教學平台。");
+      alert(`✓ 已複製 ${ALL_GROUP_IDS[0]} ~ ${ALL_GROUP_IDS[ALL_GROUP_IDS.length - 1]} 全部 ${ALL_GROUP_IDS.length} 組專屬網址清單！可直接貼上至 Line 群組或教學平台。`);
     });
+  }
+}
+
+function openGroupConfigModal() {
+  const cfg = window.IE_SYSTEM_CONFIG || buildGroupConfigObj(50, 23, 25);
+  document.getElementById("cfgMaxGroupInput").value = cfg.maxGroupNumber || 50;
+  document.getElementById("cfgTaStartInput").value = cfg.taStart || 23;
+  document.getElementById("cfgTaEndInput").value = cfg.taEnd || 25;
+  updateGroupConfigPreviewHint();
+  document.getElementById("groupConfigModal").style.display = "block";
+}
+
+function closeGroupConfigModal() {
+  document.getElementById("groupConfigModal").style.display = "none";
+}
+
+function updateGroupConfigPreviewHint() {
+  const m = Math.min(99, Math.max(1, parseInt(document.getElementById("cfgMaxGroupInput")?.value, 10) || 50));
+  const ts = Math.min(m, Math.max(1, parseInt(document.getElementById("cfgTaStartInput")?.value, 10) || 23));
+  const te = Math.min(m, Math.max(ts, parseInt(document.getElementById("cfgTaEndInput")?.value, 10) || 25));
+  const pad = n => "G" + String(n).padStart(2, "0");
+  const hint = document.getElementById("cfgPreviewRangeHint");
+  if (hint) {
+    hint.textContent = `乙班：${ts > 1 ? `G01 ~ ${pad(ts - 1)}` : '無'} ｜ TA組：${pad(ts)} ~ ${pad(te)} ｜ 甲班：${te < m ? `${pad(te + 1)} ~ ${pad(m)}` : '無'}（共 ${m} 組）`;
+  }
+}
+
+async function saveGroupConfigToCloud() {
+  const maxN = Math.min(99, Math.max(1, parseInt(document.getElementById("cfgMaxGroupInput").value, 10) || 50));
+  const taS = Math.min(maxN, Math.max(1, parseInt(document.getElementById("cfgTaStartInput").value, 10) || 23));
+  const taE = Math.min(maxN, Math.max(taS, parseInt(document.getElementById("cfgTaEndInput").value, 10) || 25));
+  const outCode = taS * 100 + taE;
+
+  window.IE_SYSTEM_CONFIG = buildGroupConfigObj(maxN, taS, taE);
+  localStorage.setItem("ie_chair_cloud_group_cfg", JSON.stringify(window.IE_SYSTEM_CONFIG));
+  ALL_GROUP_IDS = window.getAllGroupIds();
+  window.populateGroupSelect(document.getElementById("groupSelect"), { defaultValue: "G02" });
+
+  try {
+    await upsertCloudWipRecord("SYSTEM", "GROUP_CONFIG", maxN, outCode, false);
+    closeGroupConfigModal();
+    alert(`☁️ 已儲存至雲端資料庫！\n\n目前總組數：${maxN} 組（G01 ~ G${String(maxN).padStart(2, "0")}）\nTA 區隔組：G${String(taS).padStart(2, "0")} ~ G${String(taE).padStart(2, "0")}\n\n其他電腦的工蓋螢幕、QR Code 頁與分析看板重新整理後就會自動同步！`);
+  } catch (err) {
+    closeGroupConfigModal();
+    alert(`已套用至本機畫面，但雲端寫入失敗：${err.message}`);
   }
 }
 
@@ -1547,6 +1759,98 @@ function changeAdminPin() {
   alert("✓ 管理員密碼修改成功！新密碼已生效，請妥善保存。");
 }
 
+// 🧹 刪除指定組別（單一場次或全部場次）的工站順序流程圖與關聯快取，使畫面回到「尚未設定工站順序流程」初始狀態
+function setExplicitlyClearedFlowFlag(flowKey, isCleared) {
+  if (!flowKey) return;
+  try {
+    const map = JSON.parse(localStorage.getItem("ie_chair_explicitly_cleared_flows") || "{}");
+    if (isCleared) map[flowKey] = true;
+    else delete map[flowKey];
+    localStorage.setItem("ie_chair_explicitly_cleared_flows", JSON.stringify(map));
+  } catch (e) {}
+}
+
+function isExplicitlyClearedFlow(flowKey) {
+  if (!flowKey) return false;
+  try {
+    const map = JSON.parse(localStorage.getItem("ie_chair_explicitly_cleared_flows") || "{}");
+    return !!map[flowKey];
+  } catch (e) {
+    return false;
+  }
+}
+
+async function deleteGroupFlowsFromCloudAndLocal(group, viewRound, deleteAllRounds = false) {
+  if (!group || group === "ALL") return;
+  const headers = { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY };
+  const vr = viewRound || getEffectiveViewRound();
+  const flowKey = getFlowKeyForRound(group, vr);
+
+  if (deleteAllRounds) {
+    // 1. 刪除雲端該組所有場次的 station_flow 與 station_wip（保留 GROUP_MODE / SYSTEM_MODE）
+    await fetch(
+      `${SUPABASE_URL}/rest/v1/station_flow?or=(group_id.eq.${encodeURIComponent(group)},group_id.like.${encodeURIComponent(group)}-*)`,
+      { method: "DELETE", headers }
+    );
+    try {
+      await fetch(
+        `${SUPABASE_URL}/rest/v1/station_wip?or=(group_id.eq.${encodeURIComponent(group)},group_id.like.${encodeURIComponent(group)}-*)&station_id=not.in.(SYSTEM_MODE,GROUP_MODE)`,
+        { method: "DELETE", headers }
+      );
+    } catch (e) {}
+
+    // 2. 清除記憶體與本機所有該組快取
+    if (window.cachedGroupFlows) {
+      Object.keys(window.cachedGroupFlows).forEach(k => {
+        if (k === group || k.startsWith(`${group}-`)) delete window.cachedGroupFlows[k];
+      });
+    }
+    try {
+      const rmKeys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k === `ie_chair_flow_backup_${group}` || k.startsWith(`ie_chair_flow_backup_${group}-`))) {
+          rmKeys.push(k);
+        }
+      }
+      rmKeys.forEach(k => localStorage.removeItem(k));
+      const allRaw = JSON.parse(localStorage.getItem("ie_chair_group_station_raw") || "{}");
+      Object.keys(allRaw).forEach(k => {
+        if (k === group || k.startsWith(`${group}-`)) delete allRaw[k];
+      });
+      localStorage.setItem("ie_chair_group_station_raw", JSON.stringify(allRaw));
+      const clearedMap = JSON.parse(localStorage.getItem("ie_chair_explicitly_cleared_flows") || "{}");
+      Object.keys(clearedMap).forEach(k => {
+        if (k === group || k.startsWith(`${group}-`)) delete clearedMap[k];
+      });
+      localStorage.setItem("ie_chair_explicitly_cleared_flows", JSON.stringify(clearedMap));
+    } catch (e) {}
+  } else {
+    // 單一場次：刪除 flowKey（若為進行中場次亦清除無後綴基準 group），並標記此場次為主動清空不自動繼承前一場次
+    const delKeys = (vr.isLive && flowKey && flowKey !== group) ? [flowKey, group] : [flowKey];
+    for (const dk of delKeys) {
+      await fetch(`${SUPABASE_URL}/rest/v1/station_flow?group_id=eq.${encodeURIComponent(dk)}`, {
+        method: "DELETE",
+        headers
+      });
+      try {
+        await fetch(
+          `${SUPABASE_URL}/rest/v1/station_wip?group_id=eq.${encodeURIComponent(dk)}&station_id=not.in.(SYSTEM_MODE,GROUP_MODE)`,
+          { method: "DELETE", headers }
+        );
+      } catch (e) {}
+      if (window.cachedGroupFlows) delete window.cachedGroupFlows[dk];
+      try { localStorage.removeItem(`ie_chair_flow_backup_${dk}`); } catch (e) {}
+    }
+    try {
+      const allRaw = JSON.parse(localStorage.getItem("ie_chair_group_station_raw") || "{}");
+      delKeys.forEach(dk => delete allRaw[dk]);
+      localStorage.setItem("ie_chair_group_station_raw", JSON.stringify(allRaw));
+    } catch (e) {}
+    setExplicitlyClearedFlowFlag(flowKey, true);
+  }
+}
+
 // 🗑️ 單一場次精準清空與重置 WIP (僅刪除該組、該次測試/場次的數據，其他場次數據 100% 保留)
 document.getElementById("deleteAllBtn").onclick = async () => {
   if (!isAdminLoggedIn) {
@@ -1565,20 +1869,28 @@ document.getElementById("deleteAllBtn").onclick = async () => {
   const ok = confirm(`⚠️ 確定要清空【${group}】在【${viewRound.label}】的所有計時紀錄，並將本組工站庫存歸零重置嗎？\n\n💡 系統保護：本次操作「只會刪除 ${group} 於 ${viewRound.label}」的數據，其他測試場次（如第 1~10 次測試的其他場次）與別組的歷史數據均 100% 完整保留！`);
   if (!ok) return;
 
+  const alsoDeleteFlow = confirm(`🛠️ 是否要一併刪除【${group} - ${viewRound.label}】的工站順序流程圖？\n\n• 點擊「確定」：連同流程圖一起刪除，畫面回到「尚未設定工站順序流程」初始狀態。\n• 點擊「取消」：保留現有流程圖，僅清空計時紀錄與重置庫存。`);
+
   try {
     document.getElementById("status").textContent = `正在清空【${group} - ${viewRound.label}】與重置中...`;
 
     // 1. 精準刪除該組、該場次的 event 紀錄（絕不呼叫會清空全組所有場次的舊 RPC）
     await deleteGroupRoundEvents(group, viewRound);
 
-    // 2. 重置該組的 station_wip 在製品庫存（回到該場次設定之初始備料，並排除 SYSTEM_MODE）
-    await resetGroupWipForNewRound(group, viewRound);
+    // 2. 依使用者選擇：一併刪除本場次流程圖，或僅重置庫存保留流程圖
+    if (alsoDeleteFlow) {
+      await deleteGroupFlowsFromCloudAndLocal(group, viewRound, false);
+    } else {
+      await resetGroupWipForNewRound(group, viewRound);
+    }
 
-    // 3. 確保清空重置不會把 SYSTEM_MODE 的測試次數洗掉
-    await upsertSystemModeCloud(currentSystemMode, currentTestRound, currentCooldownSec, currentFinishCooldownSec);
+    // 3. 確保清空重置不會把本組的測試次數洗掉
+    await upsertSystemModeCloud(currentSystemMode, currentTestRound, currentCooldownSec, currentFinishCooldownSec, group);
 
-    alert(`✓ 【${group}】在【${viewRound.label}】的生產紀錄已清空，庫存已歸零重置！（其他測試場次的數據均完整保留）`);
-    loadAll();
+    alert(alsoDeleteFlow
+      ? `✓ 【${group}】在【${viewRound.label}】的生產紀錄與工站順序流程圖皆已清空！（其他場次數據完整保留）`
+      : `✓ 【${group}】在【${viewRound.label}】的生產紀錄已清空，庫存已歸零重置！（流程圖與其他場次數據均完整保留）`);
+    loadAll(true);
   } catch (err) {
     alert("清空重置失敗：" + err.message);
   }
@@ -1600,6 +1912,8 @@ document.getElementById("deleteEntireGroupBtn").onclick = async () => {
 
   const ok = confirm(`🚨 確定要徹底刪除【${group}】在「所有測試場次 (第 1~10 次測試) 與正式實作」的全部計時紀錄，並將本組工站庫存歸零重置嗎？\n\n⚠️ 注意：此操作會將【${group}】的所有場次歷史紀錄一次清空，但不會影響其他組別！`);
   if (!ok) return;
+
+  const alsoDeleteAllFlows = confirm(`🛠️ 是否要一併刪除【${group}】所有場次的工站順序流程圖？\n\n• 點擊「確定」：連同全部流程圖一起徹底刪除，畫面回到「尚未設定工站順序流程」全新狀態。\n• 點擊「取消」：保留現有流程圖，僅清空全部計時紀錄與重置庫存。`);
 
   try {
     document.getElementById("status").textContent = `正在徹底刪除【${group}】全部場次數據中...`;
@@ -1631,23 +1945,52 @@ document.getElementById("deleteEntireGroupBtn").onclick = async () => {
       });
     } catch (e) {}
 
-    // 3. 重置該組的 station_wip 在製品庫存（回到目前檢視場次設定之初始備料，並排除 SYSTEM_MODE）
+    // 3. 依使用者選擇：一併刪除整組全部流程圖，或僅重置庫存保留流程圖
     const viewRound = getEffectiveViewRound();
-    await resetGroupWipForNewRound(group, viewRound);
+    if (alsoDeleteAllFlows) {
+      await deleteGroupFlowsFromCloudAndLocal(group, viewRound, true);
+    } else {
+      await resetGroupWipForNewRound(group, viewRound);
+    }
 
-    // 4. 確保刪除不會把 SYSTEM_MODE 的全線測試次數洗掉
-    await upsertSystemModeCloud(currentSystemMode, currentTestRound, currentCooldownSec, currentFinishCooldownSec);
+    // 4. 確保刪除不會把本組的測試次數洗掉
+    await upsertSystemModeCloud(currentSystemMode, currentTestRound, currentCooldownSec, currentFinishCooldownSec, group);
 
-    alert(`✓ 已徹底清空【${group}】所有測試場次與正式實作的全部計時數據，並將庫存歸零重置！`);
-    loadAll();
+    alert(alsoDeleteAllFlows
+      ? `✓ 已徹底清空【${group}】全部場次的計時數據與所有工站順序流程圖，已恢復為全新空白狀態！`
+      : `✓ 已徹底清空【${group}】所有測試場次與正式實作的全部計時數據，並將庫存歸零重置！（已保留原流程圖）`);
+    loadAll(true);
   } catch (err) {
     alert("刪除整組數據失敗：" + err.message);
   }
 };
 
+// 🛡️ 去除重複的 (station_id -> next_station_id) 連線列，徹底根治流程圖出現雙線／三條平行線問題
+function dedupeFlowRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const r of rows) {
+    const st = (r && r.station_id ? String(r.station_id) : "").trim();
+    if (!st) continue;
+    const nxt = (r && r.next_station_id ? String(r.next_station_id) : "").trim() || null;
+    const key = `${st}__${nxt || ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      ...r,
+      station_id: st,
+      station_name: (r.station_name ? String(r.station_name).trim() : st) || st,
+      next_station_id: nxt
+    });
+  }
+  return out;
+}
+
 // 🧭 讀取並解析指定組別與場次的專屬流程圖 (支援 G01-T1 ~ G01-T10, G01-OFFICIAL 各自獨立，若新場次尚未自訂則自動繼承前一場次或基準流程)
 async function fetchAndResolveFlowsForRound(group, viewRound) {
   window.cachedGroupFlows = window.cachedGroupFlows || {};
+  window._flowMigratingKeys = window._flowMigratingKeys || new Set();
   const vr = viewRound || getEffectiveViewRound();
   const flowKey = getFlowKeyForRound(group, vr);
 
@@ -1663,7 +2006,7 @@ async function fetchAndResolveFlowsForRound(group, viewRound) {
     }
   } catch (e) {}
 
-  // 依 group_id 分類快取 (例如 G01, G01-T1, G01-T2, ..., G01-OFFICIAL)
+  // 依 group_id 分類快取並自動去重 (例如 G01, G01-T1, G01-T2, ..., G01-OFFICIAL)
   const byKey = {};
   allGroupRows.forEach(row => {
     const k = (row.group_id || "").trim();
@@ -1672,13 +2015,22 @@ async function fetchAndResolveFlowsForRound(group, viewRound) {
     byKey[k].push(row);
   });
   Object.keys(byKey).forEach(k => {
+    byKey[k] = dedupeFlowRows(byKey[k]);
     window.cachedGroupFlows[k] = byKey[k];
   });
 
-  // 若目前開啟之場次 flowKey 尚未有紀錄且有舊版無後綴 group 紀錄，自動複製一份至 flowKey（保留無後綴 group 紀錄供 relay-api 查詢）
+  // 若雲端該場次已有重新建立的新流程，自動解除「已主動清空」標記；反之若使用者曾主動刪除本場次流程圖，則直接回傳空陣列以顯示「尚未設定工站順序流程」
+  if (byKey[flowKey] && byKey[flowKey].length > 0) {
+    setExplicitlyClearedFlowFlag(flowKey, false);
+  } else if (isExplicitlyClearedFlow(flowKey)) {
+    return [];
+  }
+
+  // 若目前開啟之場次 flowKey 尚未有紀錄且有舊版無後綴 group 紀錄，自動複製一份至 flowKey（加防重鎖避免 3 秒輪詢重複 POST）
   if (vr.isLive && flowKey && flowKey !== group && byKey[group] && byKey[group].length > 0) {
-    if (!byKey[flowKey] || byKey[flowKey].length === 0) {
-      const migrated = byKey[group].map(item => ({
+    if ((!byKey[flowKey] || byKey[flowKey].length === 0) && !window._flowMigratingKeys.has(flowKey)) {
+      window._flowMigratingKeys.add(flowKey);
+      const migrated = dedupeFlowRows(byKey[group]).map(item => ({
         group_id: flowKey,
         station_id: item.station_id,
         station_name: item.station_name || item.station_id,
@@ -1690,6 +2042,8 @@ async function fetchAndResolveFlowsForRound(group, viewRound) {
         method: "POST",
         headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY, "Content-Type": "application/json" },
         body: JSON.stringify(migrated)
+      }).finally(() => {
+        setTimeout(() => window._flowMigratingKeys.delete(flowKey), 10000);
       }).catch(() => {});
     }
   }
@@ -2210,9 +2564,16 @@ async function renderFlowDiagram(group, forceRender = false) {
     }
   });
 
+  const drawnEdges = new Set();
   flows.forEach(f => {
-    if (f.next_station_id) {
-      code += `  ${f.station_id.trim()} --> ${f.next_station_id.trim()}\n`;
+    const fromSt = (f.station_id || "").trim();
+    const toSt = (f.next_station_id || "").trim();
+    if (fromSt && toSt) {
+      const edgeKey = `${fromSt}-->${toSt}`;
+      if (!drawnEdges.has(edgeKey)) {
+        drawnEdges.add(edgeKey);
+        code += `  ${fromSt} --> ${toSt}\n`;
+      }
     }
   });
 
@@ -2267,7 +2628,8 @@ async function openFlowModal() {
   const rawContainer = document.getElementById("modalRawConfigContainer");
   if (rawContainer) rawContainer.innerHTML = "";
 
-  const data = await fetchAndResolveFlowsForRound(group, viewRound);
+  const rawData = await fetchAndResolveFlowsForRound(group, viewRound);
+  const data = dedupeFlowRows(rawData);
   container.innerHTML = "";
 
   if (Array.isArray(data) && data.length > 0) {
@@ -2474,25 +2836,31 @@ function presetStandardFlow(triggerRefresh = true) {
 }
 
 async function saveCustomFlow() {
+  if (window._isSavingCustomFlow) return;
   const group = document.getElementById("groupSelect").value;
   const rows = document.querySelectorAll("#flowRowsContainer .flow-row");
   if (rows.length === 0) {
     alert("請至少設定一個工站！");
     return;
   }
+  window._isSavingCustomFlow = true;
 
   const viewRound = getEffectiveViewRound();
   const flowKey = getFlowKeyForRound(group, viewRound);
 
-  // 為該場次建立獨立的 station_flow 資料列 (group_id = G01-T1 ~ G01-T10 或 G01-OFFICIAL)，並自動補齊最終站 (next_station_id: null) 與乾淨 line_type: "MAIN"
+  // 為該場次建立獨立的 station_flow 資料列 (group_id = G01-T1 ~ G01-T10 或 G01-OFFICIAL)，自動去重 (from -> to) 並補齊最終站 (next_station_id: null) 與乾淨 line_type: "MAIN"
   const payload = [];
   const basePayload = [];
   const fromSet = new Set();
   const toSet = new Set();
+  const seenEdgePairs = new Set();
   rows.forEach(r => {
     const from = (r.querySelector(".from-st").value || "").trim();
     const to = (r.querySelector(".to-st").value || "").trim() || null;
     if (!from) return;
+    const pairKey = `${from}__${to || ""}`;
+    if (seenEdgePairs.has(pairKey)) return;
+    seenEdgePairs.add(pairKey);
     fromSet.add(from);
     if (to) toSet.add(to);
     payload.push({
@@ -2571,6 +2939,8 @@ async function saveCustomFlow() {
   localStorage.setItem("ie_chair_group_station_raw", JSON.stringify(allRaw));
 
   try {
+    // 若先前曾主動清空本場次流程圖，儲存新流程時解除清空標記
+    setExplicitlyClearedFlowFlag(flowKey, false);
     // 🛡️ 同時寫入當前開啟場次專屬 station_flow (group_id = flowKey，例如 G24-T1) 與無後綴基準組別 (group_id = group，例如 G24)，讓老師的 relay-api 以 group_id = 'G24' 查詢時 100% 抓得到最新流程圖！
     localStorage.setItem(`ie_chair_flow_backup_${flowKey}`, JSON.stringify(payload));
     if (viewRound.isLive) {
@@ -2655,6 +3025,8 @@ async function saveCustomFlow() {
     loadAll();
   } catch (err) {
     alert("儲存失敗：" + err.message + "\n（但已為您留存本地備份，請檢查網路連線後再次點擊儲存）");
+  } finally {
+    window._isSavingCustomFlow = false;
   }
 }
 
@@ -3804,7 +4176,7 @@ function ieResolveFlowSnapshotForHistorical(group, flowKey, roundEvents) {
     } catch (e) {}
   }
   if (Array.isArray(flow) && flow.length) {
-    return flow.map(f => ({
+    return dedupeFlowRows(flow).map(f => ({
       station_id: (f.station_id || '').trim(),
       station_name: f.station_name || f.station_id,
       next_station_id: f.next_station_id ? f.next_station_id.trim() : null,
