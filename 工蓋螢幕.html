@@ -619,7 +619,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'neutral' });
 let currentEvents = [];
 const allStations = ["ST01","ST02","ST03","ST04","ST05","ST06","ST07","ST08","ST09","ST10"];
 let autoRefreshTimer = null;
-let refreshInterval = 3000;
+let refreshInterval = 6000; // 🛡️ 省流優化：由 3 秒放寬至 6 秒，並搭配分頁隱藏自動休眠，大幅降低 Supabase 免費版 Disk IO 負擔
 let lastRenderedDataSignature = ""; // 記錄上次渲染表格與統計摘要時的資料指紋，無新資料時跳過 DOM 重繪防止畫面跳動
 let lastRenderedFlowSignature = ""; // 記錄上次渲染 Mermaid 流程圖時的語法指紋，無變化時跳過 SVG 重繪防止流程圖閃爍
 
@@ -767,9 +767,18 @@ window.addEventListener("focus", function() {
 function startAutoRefresh() {
   if (autoRefreshTimer) clearInterval(autoRefreshTimer);
   if (refreshInterval > 0) {
-    autoRefreshTimer = setInterval(loadAll, refreshInterval);
+    autoRefreshTimer = setInterval(() => {
+      if (document.hidden) return; // 🛡️ 分頁隱藏／背景休眠時暫停輪詢，避免閒置分頁消耗資料庫額度
+      loadAll();
+    }, refreshInterval);
   }
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    loadAll();
+  }
+});
 
 // 🔐 權限管理系統 (預設為「現場看板唯讀模式」，解鎖後切換為「管理員模式」)
 // 🎯 實作輪次控制 (0: 測試練習 [支援第 1~10 次測試], 1: 正式實作) 與 掃描防呆/完工冷卻秒數
@@ -2026,10 +2035,9 @@ async function fetchAndResolveFlowsForRound(group, viewRound) {
     return [];
   }
 
-  // 若目前開啟之場次 flowKey 尚未有紀錄且有舊版無後綴 group 紀錄，自動複製一份至 flowKey（加防重鎖避免 3 秒輪詢重複 POST）
+  // 若目前開啟之場次 flowKey 尚未有紀錄且有舊版無後綴 group 紀錄，僅於前端記憶體繼承顯示（只讀不寫，避免輪詢重複寫入資料庫）
   if (vr.isLive && flowKey && flowKey !== group && byKey[group] && byKey[group].length > 0) {
-    if ((!byKey[flowKey] || byKey[flowKey].length === 0) && !window._flowMigratingKeys.has(flowKey)) {
-      window._flowMigratingKeys.add(flowKey);
+    if (!byKey[flowKey] || byKey[flowKey].length === 0) {
       const migrated = dedupeFlowRows(byKey[group]).map(item => ({
         group_id: flowKey,
         station_id: item.station_id,
@@ -2038,13 +2046,6 @@ async function fetchAndResolveFlowsForRound(group, viewRound) {
       }));
       byKey[flowKey] = migrated;
       window.cachedGroupFlows[flowKey] = migrated;
-      fetch(`${SUPABASE_URL}/rest/v1/station_flow`, {
-        method: "POST",
-        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY, "Content-Type": "application/json" },
-        body: JSON.stringify(migrated)
-      }).finally(() => {
-        setTimeout(() => window._flowMigratingKeys.delete(flowKey), 10000);
-      }).catch(() => {});
     }
   }
 
@@ -2347,23 +2348,9 @@ async function renderFlowDiagram(group, forceRender = false) {
     if (st) roundOutMap[st] = (roundOutMap[st] || 0) + 1;
   });
 
-  // 優先整理場次專屬 flowKey (如 G20-T2) 的 station_wip 資料；若有舊版無後綴 group 資料則自動遷移至 flowKey 並清除重複列
+  // 優先整理場次專屬 flowKey (如 G20-T2) 的 station_wip 資料（輪詢渲染期間嚴格只讀不寫，避免背景寫入消耗 Disk IO）
   const baseWips = wips.filter(w => (w.group_id || "").trim() === group && w.station_id !== "SYSTEM_MODE" && w.station_id !== "GROUP_MODE");
   const roundWips = wips.filter(w => (w.group_id || "").trim() === flowKey);
-
-  if (viewRound.isLive && flowKey && flowKey !== group && baseWips.length > 0 && roundWips.length === 0) {
-    const syncRows = baseWips.map(r => ({
-      group_id: flowKey,
-      station_id: r.station_id,
-      input_wip: r.input_wip || 0,
-      output_wip: roundOutMap[(r.station_id || "").trim()] ?? (r.output_wip || 0)
-    }));
-    fetch(`${SUPABASE_URL}/rest/v1/station_wip`, {
-      method: "POST",
-      headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify(syncRows)
-    }).catch(() => {});
-  }
 
   const wipMap = {};
   const orderedWips = [...baseWips, ...roundWips];
@@ -2423,14 +2410,7 @@ async function renderFlowDiagram(group, forceRender = false) {
       ? cfgSub
       : ((!isRoot && w.outWip === 0 && hasCfgSub) ? cfgSub : Math.max(w.inWip || 0, cfgSub));
 
-    // 若為目前進行中場次、尚未開工且雲端 input_wip 與設定值不同，自動背景同步至雲端資料庫 (僅更新 flowKey)
-    if (viewRound.isLive && !isRoot && w.outWip === 0 && hasCfgSub && (w.inWip || 0) !== cfgSub) {
-      fetch(`${SUPABASE_URL}/rest/v1/station_wip?group_id=eq.${encodeURIComponent(flowKey)}&station_id=eq.${encodeURIComponent(stId)}`, {
-        method: "PATCH",
-        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY, "Content-Type": "application/json" },
-        body: JSON.stringify({ input_wip: cfgSub, updated_at: new Date().toISOString() })
-      }).catch(() => {});
-    }
+    // 渲染階段嚴格只讀不寫（初始備料已於儲存流程圖或重置場次時寫入雲端，不在輪詢時重複 PATCH）
 
     const remainingManualBuffer = Math.max(0, manualAdded - w.outWip);
     const feederConsumed = Math.max(0, w.outWip - manualAdded);
@@ -3083,27 +3063,12 @@ function showTable(data) {
     const stSplit = splitToTaiwanDateAndTime(row.start_time);
     const fnSplit = splitToTaiwanDateAndTime(row.finish_time);
 
-    // 若資料庫內舊資料的 start_date / start_clock 尚未填入，前端載入表格時自動背景回填至雲端 event 表
-    if (row.id && row.start_time && (!row.start_date || !row.start_clock || (row.finish_time && (!row.finish_date || !row.finish_clock)))) {
-      const autoPatch = {
-        start_date: row.start_date || stSplit.date || null,
-        start_clock: row.start_clock || stSplit.clock || null,
-        finish_date: row.finish_date || fnSplit.date || null,
-        finish_clock: row.finish_clock || fnSplit.clock || null
-      };
-      row.start_date = autoPatch.start_date;
-      row.start_clock = autoPatch.start_clock;
-      row.finish_date = autoPatch.finish_date;
-      row.finish_clock = autoPatch.finish_clock;
-      fetch(`${SUPABASE_URL}/rest/v1/event?id=eq.${encodeURIComponent(row.id)}`, {
-        method: "PATCH",
-        headers: {
-          apikey: SUPABASE_KEY,
-          Authorization: "Bearer " + SUPABASE_KEY,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(autoPatch)
-      }).catch(() => {});
+    // 若舊資料尚未含 start_date / start_clock，僅於前端記憶體即時補齊顯示（只讀不寫，不再於表格繪製時背景 PATCH 資料庫）
+    if (row.start_time && (!row.start_date || !row.start_clock || (row.finish_time && (!row.finish_date || !row.finish_clock)))) {
+      row.start_date = row.start_date || stSplit.date || null;
+      row.start_clock = row.start_clock || stSplit.clock || null;
+      row.finish_date = row.finish_date || fnSplit.date || null;
+      row.finish_clock = row.finish_clock || fnSplit.clock || null;
     }
 
     const values = [
@@ -3578,27 +3543,12 @@ document.getElementById("downloadBtn").onclick = () => {
     const stSplit = splitToTaiwanDateAndTime(row.start_time);
     const fnSplit = splitToTaiwanDateAndTime(row.finish_time);
 
-    // 若資料庫內舊資料的 start_date / start_clock 尚未填入，前端載入表格時自動背景回填至雲端 event 表
-    if (row.id && row.start_time && (!row.start_date || !row.start_clock || (row.finish_time && (!row.finish_date || !row.finish_clock)))) {
-      const autoPatch = {
-        start_date: row.start_date || stSplit.date || null,
-        start_clock: row.start_clock || stSplit.clock || null,
-        finish_date: row.finish_date || fnSplit.date || null,
-        finish_clock: row.finish_clock || fnSplit.clock || null
-      };
-      row.start_date = autoPatch.start_date;
-      row.start_clock = autoPatch.start_clock;
-      row.finish_date = autoPatch.finish_date;
-      row.finish_clock = autoPatch.finish_clock;
-      fetch(`${SUPABASE_URL}/rest/v1/event?id=eq.${encodeURIComponent(row.id)}`, {
-        method: "PATCH",
-        headers: {
-          apikey: SUPABASE_KEY,
-          Authorization: "Bearer " + SUPABASE_KEY,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(autoPatch)
-      }).catch(() => {});
+    // 若舊資料尚未含 start_date / start_clock，僅於前端記憶體即時補齊顯示（只讀不寫，不再於表格繪製時背景 PATCH 資料庫）
+    if (row.start_time && (!row.start_date || !row.start_clock || (row.finish_time && (!row.finish_date || !row.finish_clock)))) {
+      row.start_date = row.start_date || stSplit.date || null;
+      row.start_clock = row.start_clock || stSplit.clock || null;
+      row.finish_date = row.finish_date || fnSplit.date || null;
+      row.finish_clock = row.finish_clock || fnSplit.clock || null;
     }
     const r = [
       row.id,
@@ -4532,56 +4482,15 @@ async function ieUpdateWipDashboard(group,viewRound){
   const status=document.getElementById('ieWipStatus');
   const flowKey=getFlowKeyForRound(group,viewRound);
   try{
-    let runs=[];
-    let tablesReady=true;
-    try{
-      runs=await ieReadRows('production_run',
-        `group_id=eq.${encodeURIComponent(group)}&flow_key=eq.${encodeURIComponent(flowKey)}`+
-        `&select=*&order=created_at.desc`);
-    }catch(tableErr){
-      tablesReady=false;
-      console.warn('production_run 尚未建立或查詢失敗，啟動歷史 Event 自動推算模式：',tableErr.message);
-    }
-    let run=runs[0];
-    let changes=[],events=[];
     const liveRoundEvents=(currentEvents||[])
       .filter(r=>r.group_id===group && isEventInTargetRoundAllStatus(r,viewRound) && r.start_time)
       .sort((a,b)=>Date.parse(a.start_time)-Date.parse(b.start_time));
 
-    if(run && tablesReady){
-      // 若該場次的 event 加工紀錄已被刪光 (0 筆)，自動清除雲端殘留的 production_run 與 wip_timeline！
-      if(liveRoundEvents.length === 0){
-        try{
-          await fetch(`${SUPABASE_URL}/rest/v1/wip_timeline?group_id=eq.${encodeURIComponent(group)}&flow_key=eq.${encodeURIComponent(flowKey)}`,{
-            method:'DELETE',headers:{apikey:SUPABASE_KEY,Authorization:`Bearer ${SUPABASE_KEY}`}
-          });
-          await fetch(`${SUPABASE_URL}/rest/v1/production_run?group_id=eq.${encodeURIComponent(group)}&flow_key=eq.${encodeURIComponent(flowKey)}`,{
-            method:'DELETE',headers:{apikey:SUPABASE_KEY,Authorization:`Bearer ${SUPABASE_KEY}`}
-          });
-        }catch(e){}
-        run = null;
-      } else {
-        const [dbChanges,dbEvents]=await Promise.all([
-          ieReadRows('wip_timeline',`run_id=eq.${run.id}&select=*&order=id.asc`).catch(()=>[]),
-          ieReadRows('event',`run_id=eq.${run.id}&select=*&order=start_time.asc`).catch(()=>[])
-        ]);
-        changes=dbChanges;
-        events=dbEvents;
-        if(!events.length || liveRoundEvents.length !== events.length){
-          events=liveRoundEvents;
-        }
-        // 當打卡筆數變動（新增或刪除）或最新時間不一致時，自動同步重建最新 WIP 時間軸並更新圖表！
-        const latestEvMs = liveRoundEvents.length
-          ? Math.max(...liveRoundEvents.map(e=>Date.parse(e.finish_time||e.start_time)).filter(Number.isFinite))
-          : 0;
-        const runEndMs = run.ended_at ? Date.parse(run.ended_at) : 0;
-        if((!changes.length && events.length) || dbEvents.length !== liveRoundEvents.length || (liveRoundEvents.length > 0 && Math.abs(latestEvMs - runEndMs) > 500)){
-          const built=await ieReconstructAndImportHistoricalWip(group,viewRound,flowKey,tablesReady,true);
-          if(built){run=built.run;changes=built.changes;events=built.events;}
-        }
-      }
-    } else {
-      const built=await ieReconstructAndImportHistoricalWip(group,viewRound,flowKey,tablesReady,false);
+    // 🛡️ 省流只讀模式：WIP 時間軸圖直接由前端記憶體的 liveRoundEvents 即時計算繪圖（0 次額外雲端查詢、0 次背景 DELETE/POST 寫入！）
+    // 若需將結果寫回雲端 production_run / wip_timeline，請點右上角「由歷史 Event 匯入/重建 WIP 表並畫圖」手動按鈕。
+    let run=null, changes=[], events=[];
+    if (liveRoundEvents.length > 0) {
+      const built=await ieReconstructAndImportHistoricalWip(group,viewRound,flowKey,false,false);
       if(built){
         run=built.run;
         changes=built.changes;
