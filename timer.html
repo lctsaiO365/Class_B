@@ -2356,13 +2356,14 @@ async function handleStartWork(source = "SCAN") {
   }
 
   isWorking = true;
+  // 🛡️ 必須在任何 await 之前立即鎖定 startTime 與防呆截止時間，徹底杜絕開工瞬間連續掃碼算出 Unix 時間戳 (1797434519秒) 的競態 Bug！
+  startTime = new Date();
+  scanLockoutUntil = Date.now() + (currentCooldownSec * 1000);
   stopAllMaterialChimes();
   snapWipBeforeStart = kitCount; // 鎖定開工瞬間齊套數
   await computeKitting();
 
   const prodId = getCurProductCode();
-  startTime = new Date();
-  scanLockoutUntil = Date.now() + (currentCooldownSec * 1000); // 🛡️ 動態掃碼防呆鎖定保護！
 
   playAudioFeedback("START");
   showScanBanner(`🟢 【掃碼開工成功】(${prodId}) 開始作業！完工請再次對準桌牌`, "success", 3000);
@@ -2373,8 +2374,9 @@ async function handleStartWork(source = "SCAN") {
 }
 
 // 統一完工邏輯 (純掃碼作業，不需點擊按鈕)
+let isFinishingWork = false;
 async function handleFinishWork(source = "SCAN") {
-  if (!isWorking) return;
+  if (!isWorking || !startTime || isFinishingWork) return;
 
   const now = Date.now();
   if (now < scanLockoutUntil) {
@@ -2386,6 +2388,7 @@ async function handleFinishWork(source = "SCAN") {
     return;
   }
 
+  isFinishingWork = true;
   showMsg("完工紀錄中...", "#64748b");
   clearInterval(timerInterval);
 
@@ -2394,7 +2397,7 @@ async function handleFinishWork(source = "SCAN") {
   playAudioFeedback("FINISH");
 
   const finishTime = new Date();
-  const durationSec = Number(((finishTime - startTime) / 1000).toFixed(1));
+  const durationSec = Math.max(0.1, Number(((finishTime - startTime) / 1000).toFixed(1)));
   const finishedProduct = getCurProductCode();
   const nextOut = currentOutWip + 1;
 
@@ -2568,6 +2571,8 @@ async function handleFinishWork(source = "SCAN") {
     showMsg("存檔失敗：" + err.message, "#ef4444");
     showScanBanner("存檔失敗：" + err.message, "error", 4000);
     playAudioFeedback("WARNING");
+  } finally {
+    isFinishingWork = false;
   }
 }
 
