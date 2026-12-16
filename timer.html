@@ -20,6 +20,7 @@
       background: #fff; border-radius: 14px;
       padding: 16px; margin-bottom: 14px;
       box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+      border: 3px solid transparent;
     }
     .header-bar {
       display: flex; justify-content: space-between; align-items: center;
@@ -170,7 +171,7 @@
       background: #fff; border-radius: 14px;
       padding: 16px; margin-bottom: 14px;
       box-shadow: 0 2px 8px rgba(0,0,0,0.06);
-      border: 1px solid #e2e8f0;
+      border: 3px solid #e2e8f0;
     }
     .scanner-header {
       display: flex; justify-content: space-between; align-items: center;
@@ -361,10 +362,7 @@
       <button type="button" onclick="testActionSound('FINISH')" style="padding:3px 8px; font-size:11px; border-radius:6px; border:1px solid #fca5a5; background:#fef2f2; color:#b91c1c; cursor:pointer; font-weight:bold;" title="點擊試聽掃碼結束完工提示音（過關三階和弦鐘聲：叮-咚-噹～）">🔴 試聽結束音</button>
     </div>
 
-    <!-- 掃描結果與防呆提示橫幅 -->
-    <div class="scan-tip-banner" id="scanTipBanner"></div>
-
-    <!-- 相機鏡頭預覽畫面 (置頂顯示) -->
+    <!-- 相機鏡頭預覽畫面 (置頂固定，提示橫幅移至鏡頭下方避免出現/消失時把鏡頭上下推擠跳動) -->
     <div class="scanner-viewport-box" id="scannerViewportBox" style="position: relative; cursor: pointer; margin: 6px auto;">
       <div id="qr-reader"></div>
       <div id="scannerResumeHint" style="display:none; position:absolute; inset:0; background:rgba(15,23,42,0.85); color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:15px; z-index:10;">
@@ -372,6 +370,9 @@
         <span style="font-size:14px; font-weight:bold;">畫面暫停中，點擊此處立即喚醒相機</span>
       </div>
     </div>
+
+    <!-- 掃描結果與防呆提示橫幅 (置於相機下方，不再推擠鏡頭畫面) -->
+    <div class="scan-tip-banner" id="scanTipBanner"></div>
 
     <!-- 操作指引說明 -->
     <div class="scan-guide-box" style="margin-top:6px; padding:6px 10px; font-size:11px;">
@@ -505,8 +506,8 @@
   </div>
 
 <script>
-const SUPABASE_URL = "https://dnbngzuwaltmkalfyydk.supabase.co";
-const SUPABASE_KEY = "sb_publishable_DeHuWKMzk_smJiNPn4XJfw_-q0MiP-s";
+const SUPABASE_URL = "https://wsgegugsbtmtlfokjlzv.supabase.co";
+const SUPABASE_KEY = "sb_publishable_EuvUvJOZzx8zJ6u1MzHgnw_-Xxphj2S";
 
 const urlParams = new URLSearchParams(window.location.search);
 const groupId = (urlParams.get("group") || "G01").trim();
@@ -2157,39 +2158,39 @@ function alertMaterialReady() {
   }
 }
 
-// 💡 全動態呼吸燈控制器 (防呆視覺回饋)
+// 💡 全動態呼吸燈控制器 (僅在狀態實際改變時才更新 class，徹底消除每 0.4 秒重複重置邊框造成的畫面閃跳)
+let currentBreathingClass = "";
 function updateBreathingLight() {
   const timerCard = document.getElementById("timerCard");
   const scannerCard = document.getElementById("scannerCard");
   if (!timerCard) return;
 
-  // 清除既有呼吸燈樣式
+  const now = Date.now();
+  let nextClass = "";
+
+  if (isWorking) {
+    if (now < scanLockoutUntil) {
+      nextClass = "breathing-yellow-locked";
+    } else {
+      nextClass = "breathing-blue-working";
+    }
+  } else if (now >= scanCooldownUntil && !isWipBlocked) {
+    const canStart = (isRootStation || kitCount > 0);
+    if (canStart) {
+      nextClass = "breathing-green-ready";
+    }
+  }
+
+  if (nextClass === currentBreathingClass) return;
+  currentBreathingClass = nextClass;
+
   timerCard.classList.remove("breathing-green-ready", "breathing-blue-working", "breathing-yellow-locked");
   if (scannerCard) {
     scannerCard.classList.remove("breathing-green-ready", "breathing-blue-working", "breathing-yellow-locked");
   }
-
-  const now = Date.now();
-
-  if (isWorking) {
-    if (now < scanLockoutUntil) {
-      // 1. 防呆鎖定保護中：黃色呼吸燈
-      timerCard.classList.add("breathing-yellow-locked");
-      if (scannerCard) scannerCard.classList.add("breathing-yellow-locked");
-    } else {
-      // 2. 作業進行中已可完工：藍色呼吸燈
-      timerCard.classList.add("breathing-blue-working");
-      if (scannerCard) scannerCard.classList.add("breathing-blue-working");
-    }
-  } else {
-    // 3. 待命狀態：若非完工冷卻期間、非滿載阻塞 (isWipBlocked) 且料足齊套（符合開工條件）：綠色呼吸燈常駐呼吸！
-    if (now >= scanCooldownUntil && !isWipBlocked) {
-      const canStart = (isRootStation || kitCount > 0);
-      if (canStart) {
-        timerCard.classList.add("breathing-green-ready");
-        if (scannerCard) scannerCard.classList.add("breathing-green-ready");
-      }
-    }
+  if (nextClass) {
+    timerCard.classList.add(nextClass);
+    if (scannerCard) scannerCard.classList.add(nextClass);
   }
 }
 
@@ -2494,8 +2495,8 @@ async function handleFinishWork(source = "SCAN") {
       body: JSON.stringify(fullEventPayload)
     });
     if (!evRes.ok) {
-      // 若目標資料庫尚未新增 start_date 等擴充欄位，自動回退寫入標準 10 欄位
-      await fetch(`${SUPABASE_URL}/rest/v1/event`, {
+      // 若目標資料庫尚未新增 start_date 等擴充欄位，自動回退寫入標準 10 欄位，並嚴格檢查回傳結果絕不靜默吞錯！
+      const fallbackRes = await fetch(`${SUPABASE_URL}/rest/v1/event`, {
         method: "POST",
         headers: {
           apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY,
@@ -2503,10 +2504,14 @@ async function handleFinishWork(source = "SCAN") {
         },
         body: JSON.stringify(baseEventPayload)
       });
+      if (!fallbackRes.ok) {
+        const errDetail = await fallbackRes.text().catch(() => "");
+        throw new Error(`資料庫寫入失敗 (HTTP ${fallbackRes.status})${errDetail ? `：${errDetail.slice(0, 120)}` : ""}`);
+      }
     }
 
-    // 4. 立即自雲端資料庫重新同步歷史，確保序號與清單絕對精準
-    await syncHistoryFromDb();
+    // 4. 立即自雲端資料庫完整同步一次歷史，確保序號與清單絕對精準
+    await syncHistoryFromDb(true);
 
     // 5. 設定掃描完工後冷卻暨起始站下一件提示間隔 (預設 4 秒，即 3~5 秒)
     scanCooldownUntil = Date.now() + (currentFinishCooldownSec * 1000);
@@ -2668,6 +2673,8 @@ async function restartCameraScanner(silent = false) {
 
     isScannerRunning = true;
     scannerWasActiveBeforeHidden = true;
+    lastCameraStartAt = Date.now();
+    cameraDeadStreak = 0;
     unlockAudioEngine();
     if (viewportBox) viewportBox.style.display = "block";
     const btn = document.getElementById("btnToggleScanner");
@@ -2868,34 +2875,70 @@ window.addEventListener("focus", () => {
   }
 });
 
-// 🌟 背景心跳檢測：每 2 秒檢查一次視訊串流是否處於中斷/黑屏狀態，若是則自動復原
+// 🌟 背景心跳檢測：避免手機鏡頭剛啟動或短暫對焦時被誤判重啟，僅在串流真正中斷或連續 2 次暫停時才自動復原
+let lastCameraStartAt = 0;
+let cameraDeadStreak = 0;
 setInterval(() => {
   if (isScannerRunning && !isRestartingScanner && document.visibilityState === "visible") {
+    if ((Date.now() - lastCameraStartAt) < 8000) return; // 啟動後前 8 秒不干擾鏡頭熱機對焦
     const video = document.querySelector("#qr-reader video");
     if (video) {
       const isPaused = video.paused;
       const isEnded = video.ended;
       const isDead = video.srcObject && !video.srcObject.active;
-      if (isPaused || isEnded || isDead) {
-        console.warn("相機視訊串流中斷/黑屏，執行自動喚醒...");
+      if (isEnded || isDead) {
+        cameraDeadStreak = 0;
+        console.warn("相機視訊串流中斷，執行自動喚醒...");
         restartCameraScanner(true);
+      } else if (isPaused) {
+        cameraDeadStreak += 1;
+        if (cameraDeadStreak >= 2) {
+          cameraDeadStreak = 0;
+          console.warn("相機視訊連續暫停，執行自動喚醒...");
+          restartCameraScanner(true);
+        }
+      } else {
+        cameraDeadStreak = 0;
       }
     }
   }
-}, 2000);
+}, 2500);
 
-// 🌟 從資料庫雲端同步歷史紀錄 (徹底解決重整資料消失、序號重複、跳號缺漏問題)
-async function syncHistoryFromDb() {
+// 🌟 從資料庫雲端同步歷史紀錄（升級為增量查詢省流版：平時只抓新資料，每 10 次輪詢或強制同步才全量核對刪除）
+let cachedStationEvents = [];
+let lastHistoryWatermark = null;
+let historyPollCounter = 0;
+async function syncHistoryFromDb(forceFull = false) {
   try {
-    const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/event?group_id=eq.${groupId}&station_id=eq.${stationId}&status=eq.COMPLETED&select=*&order=start_time.asc`,
-      { headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY } }
-    );
-    const events = await res.json();
-    if (!Array.isArray(events)) return;
+    historyPollCounter += 1;
+    const doIncremental = (!forceFull && cachedStationEvents.length > 0 && lastHistoryWatermark && (historyPollCounter % 10 !== 0));
+    let url = `${SUPABASE_URL}/rest/v1/event?group_id=eq.${encodeURIComponent(groupId)}&station_id=eq.${encodeURIComponent(stationId)}&status=eq.COMPLETED&select=id,product_id,start_time,duration_sec,wip_before_start&order=start_time.asc`;
+    if (doIncremental) {
+      url += `&start_time=gt.${encodeURIComponent(lastHistoryWatermark)}`;
+    }
+    const res = await fetch(url, {
+      headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
+    });
+    const fetched = await res.json();
+    if (!Array.isArray(fetched)) return;
 
-    // 嚴格依開始時間正序排序
+    if (doIncremental) {
+      if (fetched.length === 0) {
+        // 沒新資料時直接略過 DOM 重建（本次傳輸不到 100 Bytes，大幅省下 Egress！）
+        return;
+      }
+      const map = new Map();
+      cachedStationEvents.forEach(ev => map.set(ev.id || `${ev.product_id}_${ev.start_time}`, ev));
+      fetched.forEach(ev => map.set(ev.id || `${ev.product_id}_${ev.start_time}`, ev));
+      cachedStationEvents = Array.from(map.values());
+    } else {
+      cachedStationEvents = fetched;
+    }
+
+    const events = cachedStationEvents;
+    // 嚴格依開始時間正序排序並更新增量水位
     events.sort((a, b) => new Date(a.start_time) - new Date(b.start_time));
+    lastHistoryWatermark = events.length > 0 ? events[events.length - 1].start_time : null;
 
     // 依目前模式與第幾次測試 (1~10) 篩選本站當前輪次完工數
     const isTestMode = (currentSystemMode === "TEST");

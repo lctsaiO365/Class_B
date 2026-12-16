@@ -127,7 +127,7 @@
     <div class="form-group">
       <label>計時頁面網址 (Base URL，已永久固定)：</label>
       <input type="text" id="baseUrl" class="readonly-input"
-             value="https://lctsaio365.github.io/Class_B/timer.html"
+             value="https://mrjohnny461-png.github.io/qr/timer.html"
              readonly disabled>
       <span style="font-size:12px; color:#64748b;">🔒 此網址已永久鎖定，所有產生的 QR Code 皆會導向此處。</span>
     </div>
@@ -137,8 +137,8 @@
       <div class="form-group">
         <label id="groupSelectLabel">組別 (Group)：</label>
         <select id="groupSelect">
-          <option value="G01" selected>G01</option>
-          <option value="G02">G02</option>
+          <option value="G01">G01</option>
+          <option value="G02" selected>G02</option>
           <option value="G03">G03</option>
           <option value="G04">G04</option>
           <option value="G05">G05</option>
@@ -162,7 +162,6 @@
           <option value="G23">G23</option>
           <option value="G24">G24</option>
           <option value="G25">G25</option>
-
         </select>
       </div>
 
@@ -254,20 +253,95 @@
         return dir + "timer.html";
       }
     } catch (e) {}
-    return "https://lctsaio365.github.io/Class_B/timer.html";
+    return "https://mrjohnny461-png.github.io/qr/timer.html";
   })();
   const baseUrlInputEl = document.getElementById("baseUrl");
   if (baseUrlInputEl) baseUrlInputEl.value = FIXED_BASE_URL;
 
-  const SUPABASE_URL = "https://dnbngzuwaltmkalfyydk.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_DeHuWKMzk_smJiNPn4XJfw_-q0MiP-s";
+  const SUPABASE_URL = "https://wsgegugsbtmtlfokjlzv.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_EuvUvJOZzx8zJ6u1MzHgnw_-Xxphj2S";
 
   let currentFullUrl = "";
   const ALL_STATIONS = ["ST01", "ST02", "ST03", "ST04", "ST05", "ST06", "ST07", "ST08", "ST09", "ST10"];
   let STATIONS = [...ALL_STATIONS];
-  const GROUPS = ["G01", "G02", "G03", "G04", "G05", "G06", "G07", "G08", "G09", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25"];
+  const CLOUD_GROUP_CFG_CACHE_KEY = "ie_chair_cloud_group_cfg";
+  function buildGroupConfigObj(maxN = 50, taS = 23, taE = 25) {
+    const safeMax = Math.max(1, Math.min(99, parseInt(maxN, 10) || 50));
+    const safeTaS = Math.max(1, Math.min(safeMax, parseInt(taS, 10) || 23));
+    const safeTaE = Math.max(safeTaS, Math.min(safeMax, parseInt(taE, 10) || 25));
+    const taGroups = [];
+    for (let i = safeTaS; i <= safeTaE; i++) taGroups.push("G" + String(i).padStart(2, "0"));
+    const classSections = [];
+    if (safeTaS > 1) classSections.push({ id: "CLASS_B", label: "乙班", from: 1, to: safeTaS - 1 });
+    classSections.push({ id: "TA", label: "TA組", from: safeTaS, to: safeTaE });
+    if (safeTaE < safeMax) classSections.push({ id: "CLASS_A", label: "甲班", from: safeTaE + 1, to: safeMax });
+    return { maxGroupNumber: safeMax, taStart: safeTaS, taEnd: safeTaE, taGroups, classSections };
+  }
+  (function initLocalGroupConfig() {
+    let maxN = 50, taS = 23, taE = 25;
+    try {
+      const cached = JSON.parse(localStorage.getItem(CLOUD_GROUP_CFG_CACHE_KEY) || "null");
+      if (cached && cached.maxGroupNumber) {
+        maxN = cached.maxGroupNumber;
+        taS = cached.taStart || 23;
+        taE = cached.taEnd || 25;
+      }
+    } catch (e) {}
+    window.IE_SYSTEM_CONFIG = buildGroupConfigObj(maxN, taS, taE);
+    window.getAllGroupIds = () => Array.from({ length: window.IE_SYSTEM_CONFIG.maxGroupNumber || 50 }, (_, i) => "G" + String(i + 1).padStart(2, "0"));
+    window.getGroupSectionLabel = (gid) => {
+      const n = parseInt(String(gid).replace(/\D/g, ""), 10);
+      const sec = (window.IE_SYSTEM_CONFIG.classSections || []).find(s => n >= s.from && n <= s.to);
+      return sec ? sec.label : "";
+    };
+    window.populateGroupSelect = (selectEl, opts = {}) => {
+      if (!selectEl) return;
+      const prev = selectEl.value;
+      selectEl.innerHTML = "";
+      window.getAllGroupIds().forEach(g => {
+        const o = document.createElement("option");
+        const sec = window.getGroupSectionLabel(g);
+        o.value = g;
+        o.textContent = sec ? `${g}（${sec}）` : g;
+        selectEl.appendChild(o);
+      });
+      const ids = window.getAllGroupIds();
+      selectEl.value = (prev && ids.includes(prev)) ? prev : (opts.defaultValue || ids[0]);
+    };
+  })();
+  let GROUPS = window.getAllGroupIds();
+
+  async function syncGroupConfigFromCloud() {
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/station_wip?group_id=eq.SYSTEM&station_id=eq.GROUP_CONFIG&select=input_wip,output_wip&limit=1`, {
+        headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` },
+        cache: "no-store"
+      });
+      if (!res.ok) return;
+      const rows = await res.json();
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      const maxN = parseInt(rows[0].input_wip, 10);
+      const packedTa = parseInt(rows[0].output_wip, 10);
+      if (!Number.isFinite(maxN) || maxN < 1 || maxN > 99) return;
+      const taS = Number.isFinite(packedTa) && packedTa >= 101 ? Math.floor(packedTa / 100) : 23;
+      const taE = Number.isFinite(packedTa) && packedTa >= 101 ? (packedTa % 100) : 25;
+      const nextCfg = buildGroupConfigObj(maxN, taS, taE);
+      const prevCfg = window.IE_SYSTEM_CONFIG || {};
+      const changed = prevCfg.maxGroupNumber !== nextCfg.maxGroupNumber || prevCfg.taStart !== nextCfg.taStart || prevCfg.taEnd !== nextCfg.taEnd;
+      window.IE_SYSTEM_CONFIG = nextCfg;
+      GROUPS = window.getAllGroupIds();
+      try { localStorage.setItem(CLOUD_GROUP_CFG_CACHE_KEY, JSON.stringify({ maxGroupNumber: nextCfg.maxGroupNumber, taStart: nextCfg.taStart, taEnd: nextCfg.taEnd })); } catch (e) {}
+      if (changed && groupSelect) {
+        const keepVal = qrUrlLockedGroup || groupSelect.value || activeGroup || "G02";
+        window.populateGroupSelect(groupSelect, { defaultValue: keepVal });
+        if (GROUPS.includes(keepVal)) groupSelect.value = keepVal;
+      }
+    } catch (e) {}
+  }
+  syncGroupConfigFromCloud();
 
   const groupSelect = document.getElementById("groupSelect");
+  window.populateGroupSelect(groupSelect, { defaultValue: "G02" });
   const stationSelect = document.getElementById("stationSelect");
   const currentGroupLabel = document.getElementById("currentGroupLabel");
   const stationCountInfo = document.getElementById("stationCountInfo");
@@ -980,7 +1054,7 @@
     const curParts = collectCurrentParts();
     const curRaw = collectCurrentRawConfigs();
 
-    if (confirm(`確定要將【${activeGroup} - ${eff.label}】的各站料號與原生零件設定複製給其他所有組別 (G01~G12) 嗎？\n\n這會將其他組別覆蓋為相同設定，後續仍可隨時個別調整。`)) {
+    if (confirm(`確定要將【${activeGroup} - ${eff.label}】的各站料號與原生零件設定複製給其他所有組別 (${GROUPS[0]}~${GROUPS[GROUPS.length - 1]}) 嗎？\n\n這會將其他組別覆蓋為相同設定，後續仍可隨時個別調整。`)) {
       const allData = getAllGroupStationParts();
       const allRaw = getAllGroupRawConfigs();
       GROUPS.forEach(g => {
@@ -994,7 +1068,7 @@
       });
       saveAllGroupStationParts(allData);
       saveAllGroupRawConfigs(allRaw);
-      alert(`✓ 已成功將【${activeGroup} - ${eff.label}】的料號與物料設定複製套用至 G01~G12 全部組別！`);
+      alert(`✓ 已成功將【${activeGroup} - ${eff.label}】的料號與物料設定複製套用至 ${GROUPS[0]}~${GROUPS[GROUPS.length - 1]} 全部 ${GROUPS.length} 組！`);
       await renderCurrentGroup();
     }
   });

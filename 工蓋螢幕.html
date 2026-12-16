@@ -541,8 +541,8 @@
   </div>
 
 <script>
-const SUPABASE_URL = "https://dnbngzuwaltmkalfyydk.supabase.co";
-const SUPABASE_KEY = "sb_publishable_DeHuWKMzk_smJiNPn4XJfw_-q0MiP-s";
+const SUPABASE_URL = "https://wsgegugsbtmtlfokjlzv.supabase.co";
+const SUPABASE_KEY = "sb_publishable_EuvUvJOZzx8zJ6u1MzHgnw_-Xxphj2S";
 
 // ☁️ 內建 50 組 + 雲端 Supabase (station_wip: SYSTEM / GROUP_CONFIG) 動態組別設定（完全不需要 groups_config.js！）
 function buildGroupConfigObj(maxN = 50, taStart = 23, taEnd = 25) {
@@ -2148,7 +2148,11 @@ function getStationFlowInfoForEvent(row) {
   };
 }
 
-// 核心讀取與渲染 (含 Smart Diff 智慧差異比對：當雲端資料無任何變動時，跳過 DOM 與流程圖重繪，徹底解決每 3 秒畫面閃爍跳動問題)
+// 核心讀取與渲染 (增量查詢超省 Egress + Smart Diff 智慧差異比對：沒新打卡僅傳回空陣列 []，每 8 次輪詢或手動重整才全量核對刪除)
+let lastEventFetchGroup = null;
+let lastEventWatermarkTime = null;
+let loadAllPollCounter = 0;
+
 async function loadAll(forceRender = false) {
   const isForced = (forceRender === true);
   if (isForced) {
@@ -2162,23 +2166,58 @@ async function loadAll(forceRender = false) {
   const group = urlLockedGroup || (grpSelectEl ? grpSelectEl.value : "G02");
 
   try {
-    // 依照開工時間由最早至最新排序 (正序，符合生產流動時間序)
+    loadAllPollCounter += 1;
+    const doIncremental = (
+      !isForced &&
+      group === lastEventFetchGroup &&
+      currentEvents.length > 0 &&
+      !!lastEventWatermarkTime &&
+      (loadAllPollCounter % 8 !== 0)
+    );
+
+    // 依照開工時間由最早至最新排序；增量查詢改用 finish_time 水位（因 event 在完工時才寫入，避免「先開工、後完工」的工站被 start_time 漏抓！）
     let eventUrl = `${SUPABASE_URL}/rest/v1/event?select=*&order=start_time.asc`;
     if (group !== "ALL") {
       eventUrl += `&group_id=eq.${encodeURIComponent(group)}`;
+    }
+    if (doIncremental) {
+      eventUrl += `&finish_time=gt.${encodeURIComponent(lastEventWatermarkTime)}`;
     }
     const evRes = await fetch(eventUrl, {
       headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY }
     });
     const evJson = await evRes.json();
-    currentEvents = Array.isArray(evJson) ? evJson : [];
+    const fetchedRows = Array.isArray(evJson) ? evJson : [];
 
-    // 前端二次排序保證嚴格由最早至最新 (Earliest to Latest)
+    if (doIncremental) {
+      if (fetchedRows.length > 0) {
+        const mergedMap = new Map();
+        currentEvents.forEach(r => mergedMap.set(r.id || `${r.group_id}_${r.station_id}_${r.start_time}`, r));
+        fetchedRows.forEach(r => mergedMap.set(r.id || `${r.group_id}_${r.station_id}_${r.start_time}`, r));
+        currentEvents = Array.from(mergedMap.values());
+      }
+    } else {
+      currentEvents = fetchedRows;
+      lastEventFetchGroup = group;
+    }
+
+    // 前端二次排序保證嚴格由最早至最新 (Earliest to Latest)，並以最大 finish_time 更新增量水位
     currentEvents.sort((a, b) => {
       const tA = new Date(a.start_time || a.finish_time || a.created_at || 0).getTime();
       const tB = new Date(b.start_time || b.finish_time || b.created_at || 0).getTime();
       return tA - tB;
     });
+    let maxFinMs = -1;
+    let maxFinIso = null;
+    currentEvents.forEach(r => {
+      const ft = r.finish_time || r.start_time;
+      const ms = ft ? Date.parse(ft) : NaN;
+      if (Number.isFinite(ms) && ms > maxFinMs) {
+        maxFinMs = ms;
+        maxFinIso = ft;
+      }
+    });
+    lastEventWatermarkTime = maxFinIso;
 
     try {
       if (!isSwitchingModeOrRound && (Date.now() - lastLocalModeChangeAt) > 5000) {
