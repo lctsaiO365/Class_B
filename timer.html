@@ -2516,8 +2516,7 @@ async function handleFinishWork(source = "SCAN") {
     // 4. 立即自雲端資料庫完整同步一次歷史，確保序號與清單絕對精準
     await syncHistoryFromDb(true);
 
-    // 5. 設定掃描完工後冷卻暨起始站下一件提示間隔 (預設 4 秒，即 3~5 秒)
-    scanCooldownUntil = Date.now() + (currentFinishCooldownSec * 1000);
+    // 5. 沿用完工瞬間已設定的單次冷卻時間（不再重複重設冷卻秒數），僅標記起始站等待冷卻結束後響提示音
     if (isRootStation) {
       rootWaitingNextChime = true;
     }
@@ -2550,7 +2549,8 @@ async function handleFinishWork(source = "SCAN") {
     showScanBanner(finishMsg, "success", 3000);
     updateScannerBadge();
 
-    // 冷卻/間隔期結束：自動恢復待命狀態；若為起始站且未達 WIP 上限則效法中間站立即發出「叮咚～」到料提示音！
+    // 冷卻/間隔期結束：依剩餘冷卻毫秒數精準恢復待命狀態並發出到料提示音
+    const remainCooldownMs = Math.max(80, (scanCooldownUntil - Date.now()) + 80);
     setTimeout(() => {
       updateScannerBadge();
       refreshUiNumbers();
@@ -2565,7 +2565,7 @@ async function handleFinishWork(source = "SCAN") {
         const downLabel = (successorStations && successorStations.length > 0) ? successorStations.join("/") : (nextStationId || "下游工站");
         showScanBanner(`🛑 站後待領已滿 (${currentOutBuffer}/${currentMaxWip} 件)！請等待下游【${downLabel}】完成消化後自動解鎖！`, "warn", 4000);
       }
-    }, (currentFinishCooldownSec * 1000) + 80);
+    }, remainCooldownMs);
 
   } catch (err) {
     showMsg("存檔失敗：" + err.message, "#ef4444");
